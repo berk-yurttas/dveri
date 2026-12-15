@@ -328,26 +328,27 @@ export default function ReportDetailPage() {
   const isLoadingRef = useRef(false)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
-  // Helper function to batch promises with concurrency limit
+  // Runs tasks with at most `concurrencyLimit` in flight: a task starts only when a
+  // slot is free (the functions must start the work, not return an already started
+  // promise). A failed task does not stop the others and adds no result; results come
+  // in completion order.
   const batchPromises = async <T,>(
-    promises: (() => Promise<T>)[],
+    tasks: (() => Promise<T>)[],
     concurrencyLimit: number = 4
   ): Promise<T[]> => {
     const results: T[] = []
-    const executing: Promise<void>[] = []
-    
-    for (const promiseFn of promises) {
-      const promise = promiseFn().then(result => {
-        results.push(result)
-      })
-      executing.push(promise)
-      
-      if (executing.length >= concurrencyLimit) {
+    const executing = new Set<Promise<void>>()
+
+    for (const task of tasks) {
+      const running: Promise<void> = task()
+        .then(result => { results.push(result) }, () => undefined)
+        .finally(() => { executing.delete(running) })
+      executing.add(running)
+      if (executing.size >= concurrencyLimit) {
         await Promise.race(executing)
-        executing.splice(executing.findIndex(p => p === promise), 1)
       }
     }
-    
+
     await Promise.all(executing)
     return results
   }
@@ -1362,9 +1363,12 @@ export default function ReportDetailPage() {
           setAuthorizedUsers(reportData.allowedUsers)
         }
 
-        // Initialize filter state and load dropdown options
+        // Initialize filter state. Dropdown options of query filters load when the
+        // dropdown is opened (filter panel and table column filters both load on open),
+        // so the widgets no longer wait for dozens of option queries; global filters
+        // show their options inline, so they still load, after the widgets have started.
         const initialFilters: FilterState = {}
-        const dropdownPromises: Promise<void>[] = []
+        const globalDropdownTasks: (() => Promise<void>)[] = []
 
         // Initialize global filters first (with report.id as the key prefix)
         if (reportData.globalFilters) {
@@ -1385,7 +1389,7 @@ export default function ReportDetailPage() {
                 id: 0, // Use 0 for global filters
                 filters: reportData.globalFilters
               } as any
-              dropdownPromises.push(loadDropdownOptions(pseudoQuery, filter, undefined, 1, "", false, reportData))
+              globalDropdownTasks.push(() => loadDropdownOptions(pseudoQuery, filter, undefined, 1, "", false, reportData))
             }
           }
         }
@@ -1402,11 +1406,6 @@ export default function ReportDetailPage() {
             } else {
               // For other filters, use the base field name
               initialFilters[`${query.id}_${filter.fieldName}`] = ''
-            }
-
-            // Queue dropdown options loading for dropdown/multiselect filters
-            if (filter.type === 'dropdown' || filter.type === 'multiselect') {
-              dropdownPromises.push(loadDropdownOptions(query, filter, undefined, 1, "", false, reportData))
             }
           }
         }
@@ -1432,16 +1431,12 @@ export default function ReportDetailPage() {
         setReport(reportData)
         setReportLoading(false)
 
-        // Load dropdown options with batching (max 4 concurrent requests)
-        if (dropdownPromises.length > 0) {
-          await batchPromises(
-            dropdownPromises.map(p => () => p),
-            4
-          )
+        // Widgets first; global filter options alongside, at most 4 at a time
+        const widgets = executeAllQueries(reportData, initialFilters)
+        if (globalDropdownTasks.length > 0) {
+          void batchPromises(globalDropdownTasks, 4)
         }
-
-        // Execute all queries in parallel (backend now handles this efficiently)
-        await executeAllQueries(reportData, initialFilters)
+        await widgets
 
         // Check again if reportId changed
         if (currentReportIdRef.current !== reportId) {

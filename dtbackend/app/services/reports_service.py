@@ -892,6 +892,32 @@ def wrap_dropdown_search(sql: str, columns: list[str], search: str, db_type: str
     return f"SELECT * FROM ({body}) AS subquery WHERE {' OR '.join(predicates)}"
 
 
+def dropdown_page_query(base_query: str, page: int, page_size: int) -> str:
+    """One page of dropdown options plus one extra row: the extra row says whether
+    there is a next page, so no COUNT over the whole DISTINCT list is needed."""
+    return f"{base_query} LIMIT {page_size + 1} OFFSET {(page - 1) * page_size}"
+
+
+def dropdown_page_result(rows: list, page: int, page_size: int) -> dict[str, Any]:
+    """Options of one page from the rows of dropdown_page_query. `total` is exact on
+    the last page and a lower bound (loaded + 1) while there is more."""
+    has_more = len(rows) > page_size
+    options = []
+    for row in rows[:page_size]:
+        if len(row) >= 2:
+            options.append({"value": row[0], "label": row[1]})
+        elif len(row) == 1:
+            options.append({"value": row[0], "label": str(row[0])})
+    loaded = (page - 1) * page_size + len(options)
+    return {
+        "options": options,
+        "total": loaded + 1 if has_more else loaded,
+        "page": page,
+        "page_size": page_size,
+        "has_more": has_more,
+    }
+
+
 def _uniquify_child_columns(parent_columns: list[str], child_columns: list[str], level: int) -> list[str]:
     used = set(parent_columns)
     unique: list[str] = []
@@ -2685,15 +2711,11 @@ class ReportsService:
                     raise ValueError("Dropdown query did not return any columns")
                 base_query = wrap_dropdown_search(base_query, columns, search, db_type)
 
-            count_query = f"SELECT COUNT(*) FROM ({base_query}) AS count_subquery"
-            offset = (page - 1) * page_size
-            paginated_query = f"{base_query} LIMIT {page_size} OFFSET {offset}"
+            paginated_query = dropdown_page_query(base_query, page, page_size)
 
             if db_type == "clickhouse":
                 if not self.clickhouse_client:
                     raise ValueError("ClickHouse client not available")
-                total_result = await asyncio.to_thread(self.clickhouse_client.execute, count_query)
-                total = total_result[0][0] if total_result else 0
                 result = await asyncio.to_thread(self.clickhouse_client.execute, paginated_query)
 
             elif db_type == "postgresql":
@@ -2710,8 +2732,6 @@ class ReportsService:
 
                 cursor = conn.cursor()
                 try:
-                    await asyncio.to_thread(cursor.execute, count_query)
-                    total = cursor.fetchone()[0]
                     await asyncio.to_thread(cursor.execute, paginated_query)
                     result = await asyncio.to_thread(cursor.fetchall)
                 finally:
@@ -2738,8 +2758,6 @@ class ReportsService:
 
                 cursor = conn.cursor()
                 try:
-                    await asyncio.to_thread(cursor.execute, count_query)
-                    total = cursor.fetchone()[0]
                     await asyncio.to_thread(cursor.execute, paginated_query)
                     result = await asyncio.to_thread(cursor.fetchall)
                 finally:
@@ -2754,21 +2772,7 @@ class ReportsService:
             else:
                 raise ValueError(f"Unsupported database type: {db_type}")
 
-            options = []
-            for row in result:
-                if len(row) >= 2:
-                    options.append({"value": row[0], "label": row[1]})
-                elif len(row) == 1:
-                    options.append({"value": row[0], "label": str(row[0])})
-
-            has_more = (offset + len(options)) < total
-            return {
-                "options": options,
-                "total": total,
-                "page": page,
-                "page_size": page_size,
-                "has_more": has_more,
-            }
+            return dropdown_page_result(list(result), page, page_size)
         except Exception as e:
             raise ValueError(f"Failed to get filter options: {e!s}")
 
