@@ -2428,12 +2428,6 @@ export const ExpandableTableVisualization: React.FC<ExpandableTableVisualization
                                 // Opening - get rect BEFORE async operations
                                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
 
-                                // Reload options for dropdown/multiselect
-                                if ((filter.type === 'dropdown' || filter.type === 'multiselect') && onSearchOptions) {
-                                  const filterKey = `${query.id}_${filter.fieldName}`
-                                  await onSearchOptions(filterKey, '')
-                                }
-
                                 setMainFilterPositions(prev => ({
                                   ...prev,
                                   [currentKey]: {
@@ -2442,6 +2436,13 @@ export const ExpandableTableVisualization: React.FC<ExpandableTableVisualization
                                   }
                                 }))
                                 setOpenPopovers({ [currentKey]: true })
+
+                                // Open at once, then load the options (the popover shows a loading
+                                // state): the request may wait in the queue behind widget queries.
+                                if ((filter.type === 'dropdown' || filter.type === 'multiselect') && onSearchOptions) {
+                                  const filterKey = `${query.id}_${filter.fieldName}`
+                                  void onSearchOptions(filterKey, '')
+                                }
                               }
                             }}
                           >

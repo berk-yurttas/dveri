@@ -103,7 +103,6 @@ async function apiRequest<T>(endpoint: string, options: RequestInit = {}, cacheO
   // Queue: widget data requests, report execution, filter options
   const shouldQueue = useQueue || 
     endpoint.includes('/reports/execute') || 
-    endpoint.includes('/filter-options') ||
     /\/filters\/[^/]+\/options/.test(endpoint)  // dropdown options: /reports/{id}/queries/{q}/filters/{f}/options
   
   // Main request function

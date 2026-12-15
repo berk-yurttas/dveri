@@ -66,6 +66,14 @@ def _count_filters(report: Report) -> int:
     return total
 
 
+def _option_count_summary(total: int, has_more: bool) -> tuple[str, dict[str, Any]]:
+    """Dropdown options are paged without a COUNT: when there is more than one page,
+    `total` is only a lower bound."""
+    if has_more:
+        return f"{total}+ option(s)", {"option_count": total, "option_count_is_lower_bound": True}
+    return f"{total} option(s)", {"option_count": total}
+
+
 def _elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 2)
 
@@ -755,15 +763,16 @@ async def _test_dropdown(
                 duration_ms,
                 meta={"option_count": 0},
             )
+        summary, count_meta = _option_count_summary(total, bool(payload.get("has_more")))
         return options, case(
             case_id,
             "filter",
             name,
             "passed",
-            f"{total} option(s)",
+            summary,
             duration_ms,
             meta={
-                "option_count": total,
+                **count_meta,
                 "sample": [str(opt.get("label") or opt.get("value")) for opt in options[:5]],
             },
         )

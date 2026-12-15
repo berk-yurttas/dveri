@@ -330,7 +330,8 @@ export default function ReportDetailPage() {
 
   // Runs tasks with at most `concurrencyLimit` in flight: a task starts only when a
   // slot is free (the functions must start the work, not return an already started
-  // promise). A failed task does not stop the others.
+  // promise). A failed task does not stop the others and adds no result; results come
+  // in completion order.
   const batchPromises = async <T,>(
     tasks: (() => Promise<T>)[],
     concurrencyLimit: number = 4
@@ -1191,24 +1192,6 @@ export default function ReportDetailPage() {
     await Promise.all(queryPromises)
   }
 
-  // A table column filter's dropdown options load the first time its popover
-  // opens (popover key = dropdown key = `${queryId}_${fieldName}`); the filter
-  // panel's dropdowns load on open in their own click handlers.
-  useEffect(() => {
-    if (!report) return
-    for (const [key, isOpen] of Object.entries(openPopovers)) {
-      if (!isOpen || dropdownOptions[key]) continue
-      for (const query of report.queries) {
-        const filter = query.filters.find(f => `${query.id}_${f.fieldName}` === key)
-        if (filter && (filter.type === 'dropdown' || filter.type === 'multiselect')) {
-          void loadDropdownOptions(query, filter, filters)
-          break
-        }
-      }
-    }
-    // Only an opening popover should trigger a load.
-  }, [openPopovers])
-
   // Set locale for date inputs
   useEffect(() => {
     // Set the document locale to Turkish for proper date formatting
@@ -1381,9 +1364,9 @@ export default function ReportDetailPage() {
         }
 
         // Initialize filter state. Dropdown options of query filters load when the
-        // dropdown is first opened (the widgets no longer wait for dozens of option
-        // queries); global filters show their options inline, so they still load,
-        // after the widgets have started.
+        // dropdown is opened (filter panel and table column filters both load on open),
+        // so the widgets no longer wait for dozens of option queries; global filters
+        // show their options inline, so they still load, after the widgets have started.
         const initialFilters: FilterState = {}
         const globalDropdownTasks: (() => Promise<void>)[] = []
 
