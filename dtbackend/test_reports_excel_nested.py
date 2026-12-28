@@ -5,6 +5,8 @@ Run with: python -m unittest test_reports_excel_nested -v
 import unittest
 
 from app.services.reports_service import (
+    NESTED_EXPORT_CONCURRENCY,
+    ReportsService,
     apply_expandable_placeholders,
     extract_expandable_nested_queries,
     flatten_nested_export,
@@ -147,6 +149,48 @@ class FlattenNestedExportTest(unittest.TestCase):
         )
         self.assertEqual(columns, ["id", "child_id", "detail"])
         self.assertEqual(data, [[1, 10, "leaf"]])
+
+
+class NestedExportConnectionLimitTest(unittest.TestCase):
+    """Nested export must never run more than NESTED_EXPORT_CONCURRENCY queries at
+    once, whatever the depth: each running query holds a pool connection (max 20)."""
+
+    def _service(self):
+        import threading
+        import time
+
+        service = object.__new__(ReportsService)
+        lock = threading.Lock()
+        self.in_flight = 0
+        self.peak = 0
+
+        def fake_fetch(sql, db_type, db_config, platform):
+            with lock:
+                self.in_flight += 1
+                self.peak = max(self.peak, self.in_flight)
+            time.sleep(0.02)
+            with lock:
+                self.in_flight -= 1
+            return ["k"], [[f"{sql}|{i}"] for i in range(5)]
+
+        service._fetch_export_table = fake_fetch
+        service.sanitize_sql_query = lambda sql: sql
+        return service
+
+    def test_two_levels_stay_within_limit_and_keep_all_rows(self):
+        nested = [{
+            "sql": "child {{id}}",
+            "expandableFields": ["id"],
+            "nestedQueries": [{"sql": "grandchild {{k}}", "expandableFields": ["k"]}],
+        }]
+        parents = [[i] for i in range(30)]
+        columns, data = self._service()._expand_nested_export_table(
+            ["id"], parents, nested, "postgresql", {"host": "h"}, None,
+        )
+        self.assertLessEqual(self.peak, NESTED_EXPORT_CONCURRENCY)
+        self.assertGreater(self.peak, 1)  # still parallel
+        self.assertEqual(len(data), 30 * 5 * 5)
+        self.assertEqual(columns, ["id", "k", "k (L2)"])
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as dt_time
 from decimal import Decimal
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from typing import Any, Callable
 from uuid import UUID
 
@@ -2910,6 +2910,11 @@ class ReportsService:
         cache: dict[str, tuple[list[str], list[list[Any]]]] = {}
         cache_lock = Lock()
         clickhouse_lock = Lock()
+        # Every nesting level starts its own worker threads, so without a shared
+        # limit concurrency multiplies per level (8 -> 64 -> ...) and exhausts the
+        # 20-connection pool. A query holds this only while it runs, never while
+        # deeper levels expand, so it cannot deadlock.
+        query_slots = BoundedSemaphore(NESTED_EXPORT_CONCURRENCY)
 
         def fetch_sql(sql: str) -> tuple[list[str], list[list[Any]]]:
             with cache_lock:
@@ -2926,7 +2931,8 @@ class ReportsService:
                                 return cached
                         result = self._fetch_export_table(sanitized, db_type, db_config, platform)
                 else:
-                    result = self._fetch_export_table(sanitized, db_type, db_config, platform)
+                    with query_slots:
+                        result = self._fetch_export_table(sanitized, db_type, db_config, platform)
             except Exception as exc:
                 print(f"[EXPORT] Nested query failed during Excel export: {exc}")
                 result = ([], [])
