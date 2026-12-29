@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as dt_time
 from decimal import Decimal
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from typing import Any, Callable
 from uuid import UUID
 
@@ -721,6 +721,10 @@ def inject_where_condition(sql: str, condition: str) -> str:
 
 
 NESTED_EXPORT_CONCURRENCY = 8
+# Child queries per UNION ALL round trip in a PostgreSQL nested Excel export.
+NESTED_EXPORT_BATCH_SIZE = 200
+_BATCH_KEY_COLUMN = "__dt_batch_key"
+_TRAILING_SEMICOLON_RE = re.compile(r";(\s*(?:--[^\n]*)?)$")
 
 
 def extract_expandable_nested_queries(visualization: Any) -> list[dict[str, Any]]:
@@ -941,6 +945,73 @@ def _align_export_row(row: list[Any], source_columns: list[str], target_columns:
         index = index_by_column.get(col)
         aligned.append("" if index is None or index >= len(row) else row[index])
     return aligned
+
+
+def batch_union_sql(sqls: list[str]) -> str:
+    """Combine child queries into one UNION ALL query tagged with each query's index.
+
+    Each query becomes a subquery on its own lines, so a trailing `--` comment
+    cannot swallow the closing parenthesis.
+    """
+    parts = []
+    for key, sql in enumerate(sqls):
+        # Drop a statement-ending ';', also when a trailing line comment follows it.
+        body = _TRAILING_SEMICOLON_RE.sub(r"\1", sql.strip()).strip()
+        parts.append(f'SELECT {key} AS "{_BATCH_KEY_COLUMN}", _b{key}.* FROM (\n{body}\n) AS _b{key}')
+    return "\nUNION ALL\n".join(parts)
+
+
+def split_batch_result(
+    columns: list[str],
+    rows: list[list[Any]],
+    count: int,
+) -> list[tuple[list[str], list[list[Any]]]]:
+    """Split a batch_union_sql result back into one (columns, rows) per query, in order."""
+    child_columns = list(columns[1:])
+    grouped: list[list[list[Any]]] = [[] for _ in range(count)]
+    for row in rows:
+        grouped[int(row[0])].append(list(row[1:]))
+    return [(child_columns, group) for group in grouped]
+
+
+def prefetch_nested_export(
+    parent_columns: list[str],
+    parent_data: list[list[Any]],
+    nested_queries: list[dict[str, Any]],
+    fetch_many: Callable[[list[str]], dict[str, tuple[list[str], list[list[Any]]]]],
+) -> None:
+    """Breadth-first: pass every child query of a level, across all parents, to
+    `fetch_many` in one call, so the per-row expansion that follows is served
+    from cache. Queries missing from fetch_many's result are skipped here (and
+    fetched per row later), together with their deeper levels."""
+    groups: list[tuple[list[Any], list[tuple[list[str], list[list[Any]]]]]] = [
+        (nested_queries, [(parent_columns, parent_data)])
+    ]
+    while groups:
+        next_groups: dict[int, tuple[list[Any], list[tuple[list[str], list[list[Any]]]]]] = {}
+        for queries, tables in groups:
+            for nested_query in queries:
+                if not isinstance(nested_query, dict):
+                    continue
+                sql = nested_query.get("sql") or ""
+                fields = nested_query.get("expandableFields") or nested_query.get("expandable_fields") or []
+                sqls = list(dict.fromkeys(
+                    apply_expandable_placeholders(sql, fields, columns, row)
+                    for columns, rows in tables
+                    for row in rows
+                ))
+                if not sqls:
+                    continue
+                results = fetch_many(sqls)
+                deeper = nested_query.get("nestedQueries") or nested_query.get("nested_queries") or []
+                if not deeper or not isinstance(deeper, list):
+                    continue
+                _, child_tables = next_groups.setdefault(id(nested_query), (deeper, []))
+                for child_sql in sqls:
+                    result = results.get(child_sql)
+                    if result and result[1]:
+                        child_tables.append(result)
+        groups = list(next_groups.values())
 
 
 def _combine_nested_tables(tables: list[tuple[list[str], list[list[Any]]]]) -> tuple[list[str], list[list[Any]]]:
@@ -2910,6 +2981,11 @@ class ReportsService:
         cache: dict[str, tuple[list[str], list[list[Any]]]] = {}
         cache_lock = Lock()
         clickhouse_lock = Lock()
+        # Every nesting level starts its own worker threads, so without a shared
+        # limit concurrency multiplies per level (8 -> 64 -> ...) and exhausts the
+        # 20-connection pool. A query holds this only while it runs, never while
+        # deeper levels expand, so it cannot deadlock.
+        query_slots = BoundedSemaphore(NESTED_EXPORT_CONCURRENCY)
 
         def fetch_sql(sql: str) -> tuple[list[str], list[list[Any]]]:
             with cache_lock:
@@ -2926,13 +3002,51 @@ class ReportsService:
                                 return cached
                         result = self._fetch_export_table(sanitized, db_type, db_config, platform)
                 else:
-                    result = self._fetch_export_table(sanitized, db_type, db_config, platform)
+                    with query_slots:
+                        result = self._fetch_export_table(sanitized, db_type, db_config, platform)
             except Exception as exc:
                 print(f"[EXPORT] Nested query failed during Excel export: {exc}")
                 result = ([], [])
             with cache_lock:
                 cache[sql] = result
             return result
+
+        def run_batch(chunk: list[str]) -> dict[str, tuple[list[str], list[list[Any]]]]:
+            try:
+                batch_sql = batch_union_sql([self.sanitize_sql_query(sql) for sql in chunk])
+                with query_slots:
+                    columns, rows = self._fetch_export_table(batch_sql, db_type, db_config, platform)
+                if not columns or columns[0] != _BATCH_KEY_COLUMN:
+                    return {}
+                return dict(zip(chunk, split_batch_result(columns, rows, len(chunk)), strict=True))
+            except Exception as exc:
+                print(f"[EXPORT] Batched nested fetch failed, using per-row queries: {exc}")
+                return {}
+
+        def fetch_many(sqls: list[str]) -> dict[str, tuple[list[str], list[list[Any]]]]:
+            results: dict[str, tuple[list[str], list[list[Any]]]] = {}
+            todo: list[str] = []
+            with cache_lock:
+                for sql in sqls:
+                    if sql in cache:
+                        results[sql] = cache[sql]
+                    else:
+                        todo.append(sql)
+            chunks = [todo[i:i + NESTED_EXPORT_BATCH_SIZE] for i in range(0, len(todo), NESTED_EXPORT_BATCH_SIZE)]
+            if not chunks:
+                return results
+            with ThreadPoolExecutor(max_workers=min(NESTED_EXPORT_CONCURRENCY, len(chunks))) as executor:
+                for fetched in executor.map(run_batch, chunks):
+                    with cache_lock:
+                        cache.update(fetched)
+                    results.update(fetched)
+            return results
+
+        # One query per parent row means thousands of round trips; on PostgreSQL,
+        # fetch each level's child queries in UNION ALL batches first. Anything a
+        # batch could not fetch falls back to the per-row path below.
+        if db_type == "postgresql":
+            prefetch_nested_export(parent_columns, parent_data, nested_queries, fetch_many)
 
         concurrency = 1 if db_type == "clickhouse" else NESTED_EXPORT_CONCURRENCY
         return flatten_nested_export(
