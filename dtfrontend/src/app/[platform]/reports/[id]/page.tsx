@@ -41,7 +41,7 @@ import {
   Printer
 } from 'lucide-react'
 import { reportsService } from '@/services/reports'
-import { RowDetailPanels, useRowDetailPanels } from '@/components/reports/RowDetailPanels'
+import { ROW_DETAIL_QUERY_LIMIT, RowDetailPanels, useRowDetailPanels } from '@/components/reports/RowDetailPanels'
 import { isDetailCardEnabled, pickTracePanel } from '@/utils/rowDetailState'
 import type { TracePanelConfig } from '@/types/reports'
 import { DeleteModal } from '@/components/ui/delete-modal'
@@ -296,7 +296,7 @@ export default function ReportDetailPage() {
   const [sorting, setSorting] = useState<{ [queryId: number]: { column: string, direction: 'asc' | 'desc' } | null }>({})
   const [expandedRows, setExpandedRows] = useState<{ [key: string]: boolean }>({})
   const rowPanels = useRowDetailPanels((sql) =>
-    reportsService.previewQuery({ sql_query: sql, limit: 1000, db_config: report?.dbConfig || null })
+    reportsService.previewQuery({ sql_query: sql, limit: ROW_DETAIL_QUERY_LIMIT, db_config: report?.dbConfig || null })
   )
   const [nestedData, setNestedData] = useState<{ [key: string]: { columns: string[], data: any[], loading: boolean, nestedQueries?: any[], filters?: any[], tracePanel?: TracePanelConfig } }>({})
   const [nestedFilters, setNestedFilters] = useState<{ [key: string]: any }>({})

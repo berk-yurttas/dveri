@@ -84,6 +84,12 @@ export interface TracePanelConfig {
   operationSql?: string    // Operasyon Akışı: one step per row (col1 = title, col2 = subtitle)
   durationSql?: string     // Süre Dağılımı: [value, total] | [label, value, total] | [percent]
   links?: TraceDocumentLink[]  // Doküman Linkleri
+  // Optional table card shown under the panel, rendered like a table visualization
+  // (sorting, paging, colour rules) over the query's rows (max 1000).
+  tableTitle?: string      // default: 'Detay Tablosu'
+  tableSql?: string
+  tableRowColorRules?: RowColorRule[]
+  tableColumnValueColorRules?: ColumnValueColorRule[]
 }
 
 // Row Coloring Configuration for Table/Expandable Table

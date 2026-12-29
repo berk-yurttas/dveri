@@ -172,7 +172,7 @@ def collect_sql_from_nested(obj: Any, sqls: list[str]) -> None:
             collect_sql_from_nested(card, sqls)
     trace = obj.get("tracePanel")
     if isinstance(trace, dict):
-        for key in ("operationSql", "durationSql"):
+        for key in ("operationSql", "durationSql", "tableSql"):
             value = trace.get(key)
             if isinstance(value, str) and value.strip():
                 sqls.append(value)

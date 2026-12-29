@@ -33,17 +33,100 @@ export function fillUrlTemplate(url: string, columns: string[], row: any[]): str
   })
 }
 
-/** Allow only http(s) and relative links; blocks javascript:, data:, etc. */
+// Browsers drop ASCII tab/newline anywhere and leading C0 controls/space before
+// resolving the scheme, so normalize the same way before inspecting it.
+const normalizeHref = (url: string) => (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
+
+// file: links whose server (or drive) comes from a {{placeholder}}: row data would pick the
+// SMB server, and Windows sends the user's credentials to whatever server it contacts.
+const fileHostFromPlaceholder = (trimmed: string) =>
+  /\{\{/.test(trimmed.replace(/^file:/i, '').replace(/^[\\/]+/, '').split(/[\\/]/)[0])
+
+/**
+ * Allow only http(s), file:// and relative links; blocks javascript:, data:, etc. Also run it
+ * on the link template, so a file: server can never come from a {{placeholder}}.
+ */
 export function isSafeHref(url: string): boolean {
-  // Browsers drop ASCII tab/newline anywhere and leading C0 controls/space before
-  // resolving the scheme, so normalize the same way before inspecting it.
-  const trimmed = (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
+  const trimmed = normalizeHref(url)
   if (!trimmed) return false
   // Protocol-relative and backslash host forms (//host, \\host, /\host, \/host) leave the origin.
   if (/^[\\/]{2}/.test(trimmed)) return false
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
   if (!scheme) return true
-  return ['http', 'https'].includes(scheme[1].toLowerCase())
+  const name = scheme[1].toLowerCase()
+  if (name === 'file') return !fileHostFromPlaceholder(trimmed)
+  return ['http', 'https'].includes(name)
+}
+
+/**
+ * True for file:// links. Chrome and Edge block opening these from a web page
+ * (Edge only allows it with the IntranetFileLinksEnabled policy), so the panel
+ * also offers to copy the path.
+ */
+export function isFileHref(url: string): boolean {
+  return /^file:/i.test(normalizeHref(url))
+}
+
+const safeDecode = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/** file://server/share/a.pdf -> \\server\share\a.pdf, file:///C:/a.pdf -> C:\a.pdf (URL-decoded). */
+export function filePathForCopy(url: string): string {
+  const rest = normalizeHref(url)
+    .replace(/[?#].*$/, '')                                   // query/fragment are not part of the path
+    .replace(/^file:/i, '')
+    .replace(/^\/\/(localhost)?(?=\/)/i, '')
+  let path: string
+  if (/^\/[a-z]:/i.test(rest)) path = rest.slice(1)           // /C:/Docs -> C:/Docs
+  else if (/^[a-z]:/i.test(rest)) path = rest                 // file:C:/Docs -> C:/Docs
+  else if (rest.startsWith('//')) path = rest                 // //server/share (UNC)
+  else if (rest.startsWith('/')) path = rest                  // /local/path
+  else path = '//' + rest                                     // server/share from file://server/share
+  return safeDecode(path).replace(/\//g, '\\')
+}
+
+const isEmptyCell = (value: any) => value === null || value === undefined || value === ''
+const collator = new Intl.Collator('tr', { numeric: true, sensitivity: 'base' })
+
+/**
+ * Client-side sort for the trace table. Cells fall into three groups, always in this order:
+ * numbers (and numeric strings) by value, then other text in Turkish order, then empty cells.
+ * `direction` flips the order inside a group only; comparing numbers against text would be
+ * inconsistent (1.10 < 1.5 by value, but "1.7a" < "1.10" by numeric collation). Returns a new array.
+ */
+export function sortTableRows(data: any[][], columnIndex: number, direction: 'asc' | 'desc'): any[][] {
+  if (columnIndex < 0) return data
+  const sign = direction === 'desc' ? -1 : 1
+  const key = (value: any): [number, number | string] => {
+    if (isEmptyCell(value)) return [2, '']
+    const num = toNumber(value)
+    return num !== null ? [0, num] : [1, String(value)]
+  }
+  return [...data].sort((a, b) => {
+    const [groupX, x] = key(a[columnIndex])
+    const [groupY, y] = key(b[columnIndex])
+    if (groupX !== groupY) return groupX - groupY
+    if (groupX === 0) return ((x as number) - (y as number)) * sign
+    if (groupX === 1) return collator.compare(x as string, y as string) * sign
+    return 0
+  })
+}
+
+/** One page of rows; `page` is the requested 1-based page clamped to [1, totalPages]. */
+export function pageTableRows(
+  data: any[][],
+  page: number,
+  pageSize: number
+): { rows: any[][]; page: number; totalPages: number } {
+  const size = Math.max(1, pageSize)
+  const totalPages = Math.max(1, Math.ceil(data.length / size))
+  const current = Math.min(Math.max(1, page), totalPages)
+  return { rows: data.slice((current - 1) * size, current * size), page: current, totalPages }
 }
 
 const displayValue = (value: any): string => (value === null || value === undefined || value === '' ? '-' : String(value))

@@ -1,12 +1,14 @@
 'use client'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
+import type { ColumnValueColorRule, RowColorRule, RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
 import {
   buildOperationSteps,
   computeDurationBars,
+  filePathForCopy,
   fillRowPlaceholders,
   fillUrlTemplate,
+  isFileHref,
   isSafeHref,
   rowToDetailItems,
   type DetailItem,
@@ -14,6 +16,7 @@ import {
   type OperationStep,
 } from '@/utils/rowDetail'
 import { createRequestTracker, isSameOrDescendantRowKey } from '@/utils/rowDetailState'
+import { TraceTableCard } from './TraceTableCard'
 
 type Status = 'loading' | 'error' | 'ready'
 
@@ -38,6 +41,17 @@ export interface TraceLink {
   title: string
   linkText: string
   href: string
+  /** Set for file:// links: browsers usually block opening them, so the path can be copied. */
+  copyPath: string | null
+}
+
+export interface TraceTableState {
+  title: string
+  status: Status
+  columns: string[]
+  data: any[][]
+  rowColorRules?: RowColorRule[]
+  columnValueColorRules?: ColumnValueColorRule[]
 }
 
 export interface TracePanelState {
@@ -48,6 +62,7 @@ export interface TracePanelState {
   operations: TraceSection<OperationStep> | null
   durations: TraceSection<DurationBar> | null
   links: TraceLink[]
+  table: TraceTableState | null
 }
 
 interface OpenArgs<C> {
@@ -63,6 +78,10 @@ interface OpenArgs<C> {
 
 const DEFAULT_DETAIL_TITLE = 'Seçili Satır Detay Kartı'
 const DEFAULT_TRACE_TITLE = 'Operasyon, CMM ve Test İzleri'
+const DEFAULT_TABLE_TITLE = 'Detay Tablosu'
+
+/** Max rows the report page's runQuery fetches for the detail card and trace panel queries. */
+export const ROW_DETAIL_QUERY_LIMIT = 1000
 
 const hasSql = (sql?: string) => !!sql && sql.trim() !== ''
 
@@ -142,16 +161,28 @@ export function useRowDetailPanels(runQuery: RunQuery) {
       }
       const requestId = traceTracker.begin()
       const links: TraceLink[] = (config.links || [])
-        .map((link) => ({
-          id: link.id,
-          title: link.title,
-          linkText: link.linkText?.trim() || 'Aç',
-          href: fillUrlTemplate(link.url, columns, row),
-        }))
+        // Check the template too: once filled, a file: server taken from row data is invisible.
+        .filter((link) => isSafeHref(link.url))
+        .map((link) => {
+          const href = fillUrlTemplate(link.url, columns, row)
+          return {
+            id: link.id,
+            title: link.title,
+            linkText: link.linkText?.trim() || 'Aç',
+            href,
+            copyPath: isFileHref(href) ? filePathForCopy(href) : null,
+          }
+        })
         .filter((link) => isSafeHref(link.href))
 
       const hasOperations = hasSql(config.operationSql)
       const hasDurations = hasSql(config.durationSql)
+      const hasTable = hasSql(config.tableSql)
+      const tableBase = {
+        title: config.tableTitle?.trim() || DEFAULT_TABLE_TITLE,
+        rowColorRules: config.tableRowColorRules,
+        columnValueColorRules: config.tableColumnValueColorRules,
+      }
       commitTrace({
         queryId,
         rowKey,
@@ -160,6 +191,7 @@ export function useRowDetailPanels(runQuery: RunQuery) {
         operations: hasOperations ? { status: 'loading', items: [] } : null,
         durations: hasDurations ? { status: 'loading', items: [] } : null,
         links,
+        table: hasTable ? { ...tableBase, status: 'loading', columns: [], data: [] } : null,
       })
 
       const load = (
@@ -182,6 +214,20 @@ export function useRowDetailPanels(runQuery: RunQuery) {
       }
       if (hasOperations) load(config.operationSql as string, buildOperationSteps, 'operations')
       if (hasDurations) load(config.durationSql as string, computeDurationBars, 'durations')
+      if (hasTable) {
+        const applyTable = (status: Status, cols: string[], data: any[][]) => {
+          const current = traceRef.current
+          if (!traceTracker.isCurrent(requestId) || !current) return
+          commitTrace({ ...current, table: { ...tableBase, status, columns: cols, data } })
+        }
+        runQueryRef
+          .current(fillRowPlaceholders(config.tableSql as string, config.paramFields, columns, row))
+          .then((res) => {
+            if (!res.success) throw new Error('query failed')
+            applyTable('ready', res.columns, res.data)
+          })
+          .catch(() => applyTable('error', [], []))
+      }
     },
     [closeTrace, commitTrace, traceTracker]
   )
@@ -234,8 +280,16 @@ const PANEL_STYLES = `
 .rdp-mini a:hover{text-decoration:underline}
 .rdp-state{margin:0;font-size:12px;color:#64748b}
 .rdp-state[data-error="true"]{color:#b91c1c}
+.rdp-copy{margin-top:4px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;border-radius:8px;padding:3px 8px;cursor:pointer}
+.rdp-copy:hover{background:#f1f5f9}
+.rdp-copy:focus-visible{outline:2px solid #0b63c7;outline-offset:1px}
+.rdp-span{grid-column:1/-1}
+.rdp-table{max-height:70vh;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
+/* Never display:none: screen readers can miss updates to a live region that was hidden. */
+.rdp-copy-status{margin-top:8px;min-height:1em}
+.rdp-path{font-family:ui-monospace,monospace;user-select:all;overflow-wrap:anywhere;color:#0f172a}
 @media screen and (max-width:1100px){.rdp-cards{grid-template-columns:1fr}}
-@media print{.rdp-close{display:none}}
+@media print{.rdp-close,.rdp-copy,.rdp-copy-status{display:none}.rdp-table{height:auto!important;max-height:none;overflow:visible}}
 `
 
 function SectionState({ status }: { status: Status }) {
@@ -259,6 +313,31 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
   const traceCloseRef = useRef<HTMLButtonElement>(null)
   const detailKey = detail?.rowKey ?? null
   const traceKey = trace?.rowKey ?? null
+  // Result of the last "Yolu kopyala": success clears itself; a failure stays visible with the
+  // path as selectable text, so it can still be copied by hand.
+  const [copyStatus, setCopyStatus] = useState<{ ok: boolean; path: string } | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const traceKeyRef = useRef(traceKey)
+  traceKeyRef.current = traceKey
+
+  // A new trace row (or closing it) drops the previous row's copy status.
+  useEffect(() => {
+    if (copyTimer.current) clearTimeout(copyTimer.current)
+    setCopyStatus(null)
+  }, [traceKey])
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current)
+  }, [])
+
+  const copyPath = (path: string) => {
+    const startedFor = traceKeyRef.current
+    void copyText(path).then((ok) => {
+      if (traceKeyRef.current !== startedFor) return // the selected row changed meanwhile
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      setCopyStatus({ ok, path })
+      if (ok) copyTimer.current = setTimeout(() => setCopyStatus(null), 2500)
+    })
+  }
 
   useEffect(() => {
     const opened =
@@ -359,13 +438,82 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
                   <div className="rdp-mini" key={link.id}>
                     <h4>{link.title}</h4>
                     <p><a href={link.href} target="_blank" rel="noopener noreferrer">{link.linkText}</a></p>
+                    {link.copyPath !== null && (
+                      <button
+                        type="button"
+                        className="rdp-copy"
+                        title={`${link.copyPath} — tarayıcı açmazsa Dosya Gezgini'ne yapıştırın`}
+                        onClick={() => copyPath(link.copyPath as string)}
+                      >
+                        Yolu kopyala
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
+              {/* The one live region for copy results; visible, so sighted users see failures too. */}
+              <p className="rdp-state rdp-copy-status" role="status" data-error={copyStatus && !copyStatus.ok ? 'true' : undefined}>
+                {copyStatus?.ok && 'Dosya yolu kopyalandı. Dosya Gezgini\'nin adres çubuğuna yapıştırabilirsiniz.'}
+                {copyStatus && !copyStatus.ok && (
+                  <>
+                    Yol kopyalanamadı. Elle seçip kopyalayın: <code className="rdp-path">{copyStatus.path}</code>
+                  </>
+                )}
+              </p>
             </>
+          )}
+        </section>
+      )}
+      {trace?.table && (
+        <section className="rdp-panel rdp-span" aria-label={trace.table.title} data-testid="row-trace-table-card">
+          <div className="rdp-head">
+            <h2><span aria-hidden="true">▦</span> {trace.table.title}</h2>
+          </div>
+          <p className="rdp-muted">{trace.queryName}</p>
+          {trace.table.status === 'ready' && trace.table.data.length > 0 ? (
+            <TraceTableCard
+              key={trace.rowKey} // safeguard: a fresh sort/page per row (a row switch also remounts via 'loading')
+              title={trace.table.title}
+              columns={trace.table.columns}
+              data={trace.table.data}
+              rowColorRules={trace.table.rowColorRules}
+              columnValueColorRules={trace.table.columnValueColorRules}
+              truncatedAt={trace.table.data.length >= ROW_DETAIL_QUERY_LIMIT ? ROW_DETAIL_QUERY_LIMIT : undefined}
+            />
+          ) : (
+            <SectionState status={trace.table.status} />
           )}
         </section>
       )}
     </div>
   )
+}
+
+/** Copies text; navigator.clipboard needs a secure (https) page, so fall back to execCommand on http. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to the textarea fallback
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  const active = document.activeElement as HTMLElement | null
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(area)
+  active?.focus()
+  return ok
 }
