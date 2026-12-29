@@ -33,17 +33,77 @@ export function fillUrlTemplate(url: string, columns: string[], row: any[]): str
   })
 }
 
-/** Allow only http(s) and relative links; blocks javascript:, data:, etc. */
+// Browsers drop ASCII tab/newline anywhere and leading C0 controls/space before
+// resolving the scheme, so normalize the same way before inspecting it.
+const normalizeHref = (url: string) => (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
+
+/** Allow only http(s), file:// and relative links; blocks javascript:, data:, etc. */
 export function isSafeHref(url: string): boolean {
-  // Browsers drop ASCII tab/newline anywhere and leading C0 controls/space before
-  // resolving the scheme, so normalize the same way before inspecting it.
-  const trimmed = (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
+  const trimmed = normalizeHref(url)
   if (!trimmed) return false
   // Protocol-relative and backslash host forms (//host, \\host, /\host, \/host) leave the origin.
   if (/^[\\/]{2}/.test(trimmed)) return false
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
   if (!scheme) return true
-  return ['http', 'https'].includes(scheme[1].toLowerCase())
+  return ['http', 'https', 'file'].includes(scheme[1].toLowerCase())
+}
+
+/**
+ * True for file:// links. Chrome and Edge block opening these from a web page
+ * (Edge only allows it with the IntranetFileLinksEnabled policy), so the panel
+ * also offers to copy the path.
+ */
+export function isFileHref(url: string): boolean {
+  return /^file:/i.test(normalizeHref(url))
+}
+
+const safeDecode = (value: string) => {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+/** file://server/share/a.pdf -> \\server\share\a.pdf, file:///C:/a.pdf -> C:\a.pdf (URL-decoded). */
+export function filePathForCopy(url: string): string {
+  const rest = normalizeHref(url).replace(/^file:/i, '').replace(/^\/\/(localhost)?(?=\/)/i, '')
+  let path: string
+  if (/^\/[a-z]:/i.test(rest)) path = rest.slice(1)           // /C:/Docs -> C:/Docs
+  else if (rest.startsWith('//')) path = rest                 // //server/share (UNC)
+  else if (rest.startsWith('/')) path = rest                  // /local/path
+  else path = '//' + rest                                     // server/share from file://server/share
+  return safeDecode(path).replace(/\//g, '\\')
+}
+
+const cellRank = (value: any) => (value === null || value === undefined || value === '' ? 1 : 0)
+const collator = new Intl.Collator('tr', { numeric: true, sensitivity: 'base' })
+
+/**
+ * Client-side sort for the trace table: numbers (and numeric strings) by value,
+ * other text in Turkish order, empty cells always last. Returns a new array.
+ */
+export function sortTableRows(data: any[][], columnIndex: number, direction: 'asc' | 'desc'): any[][] {
+  if (columnIndex < 0) return data
+  const sign = direction === 'desc' ? -1 : 1
+  return [...data].sort((a, b) => {
+    const x = a[columnIndex]
+    const y = b[columnIndex]
+    const empty = cellRank(x) - cellRank(y)
+    if (empty !== 0 || cellRank(x) === 1) return empty
+    const nx = toNumber(x)
+    const ny = toNumber(y)
+    if (nx !== null && ny !== null) return (nx - ny) * sign
+    return collator.compare(String(x), String(y)) * sign
+  })
+}
+
+/** One page of rows (1-based page, clamped to the last page) and the page count. */
+export function pageTableRows(data: any[][], page: number, pageSize: number): { rows: any[][]; totalPages: number } {
+  const size = Math.max(1, pageSize)
+  const totalPages = Math.max(1, Math.ceil(data.length / size))
+  const current = Math.min(Math.max(1, page), totalPages)
+  return { rows: data.slice((current - 1) * size, current * size), totalPages }
 }
 
 const displayValue = (value: any): string => (value === null || value === undefined || value === '' ? '-' : String(value))

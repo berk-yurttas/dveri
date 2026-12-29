@@ -106,6 +106,9 @@ const HREF_CASES = [
   ['\u0001javascript:alert(1)', false],
   ['data:text/html,x', false],
   ['ftp://x/a', false],
+  ['file://fileserver/share/rapor.pdf', true],
+  ['FILE:///C:/Docs/{{a}}.pdf', true],
+  [' file://fileserver/a', true],
   ['mailto:a@b.c', false],
   ['//evil.com/a', false],
   ['  //evil.com/a', false],
@@ -120,4 +123,21 @@ test('isSafeLinkTemplate agrees with the shared href case table', () => {
   for (const [url, expected] of HREF_CASES) {
     assert.equal(mod.isSafeLinkTemplate(url), expected, JSON.stringify(url))
   }
+})
+
+test('colour rule helpers add, update and remove by id', () => {
+  const rows = mod.addRowColorRule(undefined, 'r1')
+  assert.deepEqual(rows, [{ id: 'r1', columnName: '', operator: '>', value: '', color: '#EF4444' }])
+  const cells = mod.addColumnValueColorRule([], 'c1')
+  assert.deepEqual(cells, [{ id: 'c1', columnName: '', value: '', color: '#10B981', matchType: 'exact' }])
+  const updated = mod.updateById(rows, 'r1', { columnName: 'deger', value: '5' })
+  assert.equal(updated[0].columnName, 'deger')
+  assert.equal(rows[0].columnName, '') // not mutated
+  assert.deepEqual(mod.removeById(updated, 'r1'), [])
+})
+
+test('traceSqlForHints joins every trace query so placeholder hints cover the table too', () => {
+  const sql = mod.traceSqlForHints({ enabled: true, paramFields: [], operationSql: 'A {{x}}', durationSql: 'B', tableSql: 'C {{y}}' })
+  assert.deepEqual(mod.missingPlaceholders(sql, ['x', 'y', 'z']), ['z'])
+  assert.equal(mod.traceSqlForHints(undefined), '')
 })

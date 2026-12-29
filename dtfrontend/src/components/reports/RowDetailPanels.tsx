@@ -1,12 +1,14 @@
 'use client'
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
+import type { ColumnValueColorRule, RowColorRule, RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
 import {
   buildOperationSteps,
   computeDurationBars,
+  filePathForCopy,
   fillRowPlaceholders,
   fillUrlTemplate,
+  isFileHref,
   isSafeHref,
   rowToDetailItems,
   type DetailItem,
@@ -14,6 +16,7 @@ import {
   type OperationStep,
 } from '@/utils/rowDetail'
 import { createRequestTracker, isSameOrDescendantRowKey } from '@/utils/rowDetailState'
+import { TraceTableCard } from './TraceTableCard'
 
 type Status = 'loading' | 'error' | 'ready'
 
@@ -38,6 +41,17 @@ export interface TraceLink {
   title: string
   linkText: string
   href: string
+  /** Set for file:// links: browsers usually block opening them, so the path can be copied. */
+  copyPath: string | null
+}
+
+export interface TraceTableState {
+  title: string
+  status: Status
+  columns: string[]
+  data: any[][]
+  rowColorRules?: RowColorRule[]
+  columnValueColorRules?: ColumnValueColorRule[]
 }
 
 export interface TracePanelState {
@@ -48,6 +62,7 @@ export interface TracePanelState {
   operations: TraceSection<OperationStep> | null
   durations: TraceSection<DurationBar> | null
   links: TraceLink[]
+  table: TraceTableState | null
 }
 
 interface OpenArgs<C> {
@@ -63,6 +78,7 @@ interface OpenArgs<C> {
 
 const DEFAULT_DETAIL_TITLE = 'Seçili Satır Detay Kartı'
 const DEFAULT_TRACE_TITLE = 'Operasyon, CMM ve Test İzleri'
+const DEFAULT_TABLE_TITLE = 'Detay Tablosu'
 
 const hasSql = (sql?: string) => !!sql && sql.trim() !== ''
 
@@ -142,16 +158,26 @@ export function useRowDetailPanels(runQuery: RunQuery) {
       }
       const requestId = traceTracker.begin()
       const links: TraceLink[] = (config.links || [])
-        .map((link) => ({
-          id: link.id,
-          title: link.title,
-          linkText: link.linkText?.trim() || 'Aç',
-          href: fillUrlTemplate(link.url, columns, row),
-        }))
+        .map((link) => {
+          const href = fillUrlTemplate(link.url, columns, row)
+          return {
+            id: link.id,
+            title: link.title,
+            linkText: link.linkText?.trim() || 'Aç',
+            href,
+            copyPath: isFileHref(href) ? filePathForCopy(href) : null,
+          }
+        })
         .filter((link) => isSafeHref(link.href))
 
       const hasOperations = hasSql(config.operationSql)
       const hasDurations = hasSql(config.durationSql)
+      const hasTable = hasSql(config.tableSql)
+      const tableBase = {
+        title: config.tableTitle?.trim() || DEFAULT_TABLE_TITLE,
+        rowColorRules: config.tableRowColorRules,
+        columnValueColorRules: config.tableColumnValueColorRules,
+      }
       commitTrace({
         queryId,
         rowKey,
@@ -160,6 +186,7 @@ export function useRowDetailPanels(runQuery: RunQuery) {
         operations: hasOperations ? { status: 'loading', items: [] } : null,
         durations: hasDurations ? { status: 'loading', items: [] } : null,
         links,
+        table: hasTable ? { ...tableBase, status: 'loading', columns: [], data: [] } : null,
       })
 
       const load = (
@@ -182,6 +209,20 @@ export function useRowDetailPanels(runQuery: RunQuery) {
       }
       if (hasOperations) load(config.operationSql as string, buildOperationSteps, 'operations')
       if (hasDurations) load(config.durationSql as string, computeDurationBars, 'durations')
+      if (hasTable) {
+        const applyTable = (status: Status, cols: string[], data: any[][]) => {
+          const current = traceRef.current
+          if (!traceTracker.isCurrent(requestId) || !current) return
+          commitTrace({ ...current, table: { ...tableBase, status, columns: cols, data } })
+        }
+        runQueryRef
+          .current(fillRowPlaceholders(config.tableSql as string, config.paramFields, columns, row))
+          .then((res) => {
+            if (!res.success) throw new Error('query failed')
+            applyTable('ready', res.columns, res.data)
+          })
+          .catch(() => applyTable('error', [], []))
+      }
     },
     [closeTrace, commitTrace, traceTracker]
   )
@@ -234,8 +275,14 @@ const PANEL_STYLES = `
 .rdp-mini a:hover{text-decoration:underline}
 .rdp-state{margin:0;font-size:12px;color:#64748b}
 .rdp-state[data-error="true"]{color:#b91c1c}
+.rdp-copy{margin-top:4px;border:1px solid #cbd5e1;background:#fff;color:#0f172a;font-size:11px;font-weight:700;border-radius:8px;padding:3px 8px;cursor:pointer}
+.rdp-copy:hover{background:#f1f5f9}
+.rdp-copy:focus-visible{outline:2px solid #0b63c7;outline-offset:1px}
+.rdp-span{grid-column:1/-1}
+.rdp-table{height:min(520px,70vh);border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
+.rdp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media screen and (max-width:1100px){.rdp-cards{grid-template-columns:1fr}}
-@media print{.rdp-close{display:none}}
+@media print{.rdp-close,.rdp-copy{display:none}.rdp-table{height:auto;overflow:visible}}
 `
 
 function SectionState({ status }: { status: Status }) {
@@ -259,6 +306,31 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
   const traceCloseRef = useRef<HTMLButtonElement>(null)
   const detailKey = detail?.rowKey ?? null
   const traceKey = trace?.rowKey ?? null
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [copyMessage, setCopyMessage] = useState('')
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // A new trace row (or closing it) drops the previous row's "Kopyalandı" state.
+  useEffect(() => {
+    if (copyTimer.current) clearTimeout(copyTimer.current)
+    setCopiedId(null)
+    setCopyMessage('')
+  }, [traceKey])
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current)
+  }, [])
+
+  const copyPath = (linkId: string, path: string) => {
+    void copyText(path).then((ok) => {
+      if (copyTimer.current) clearTimeout(copyTimer.current)
+      setCopiedId(ok ? linkId : null)
+      setCopyMessage(ok ? 'Dosya yolu kopyalandı' : `Kopyalanamadı. Yol: ${path}`)
+      copyTimer.current = setTimeout(() => {
+        setCopiedId(null)
+        setCopyMessage('')
+      }, 2500)
+    })
+  }
 
   useEffect(() => {
     const opened =
@@ -359,13 +431,73 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
                   <div className="rdp-mini" key={link.id}>
                     <h4>{link.title}</h4>
                     <p><a href={link.href} target="_blank" rel="noopener noreferrer">{link.linkText}</a></p>
+                    {link.copyPath !== null && (
+                      <button
+                        type="button"
+                        className="rdp-copy"
+                        title={`${link.copyPath} — tarayıcı açmazsa Dosya Gezgini'ne yapıştırın`}
+                        onClick={() => copyPath(link.id, link.copyPath as string)}
+                      >
+                        {copiedId === link.id ? 'Kopyalandı' : 'Yolu kopyala'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
+              <span className="rdp-sr" role="status">{copyMessage}</span>
             </>
+          )}
+        </section>
+      )}
+      {trace?.table && (
+        <section className="rdp-panel rdp-span" aria-label={trace.table.title} data-testid="row-trace-table-card">
+          <div className="rdp-head">
+            <h2><span aria-hidden="true">▦</span> {trace.table.title}</h2>
+          </div>
+          <p className="rdp-muted">{trace.queryName}</p>
+          {trace.table.status === 'ready' && trace.table.data.length > 0 ? (
+            <TraceTableCard
+              key={trace.rowKey}
+              title={trace.table.title}
+              columns={trace.table.columns}
+              data={trace.table.data}
+              rowColorRules={trace.table.rowColorRules}
+              columnValueColorRules={trace.table.columnValueColorRules}
+            />
+          ) : (
+            <SectionState status={trace.table.status} />
           )}
         </section>
       )}
     </div>
   )
+}
+
+/** Copies text; navigator.clipboard needs a secure (https) page, so fall back to execCommand on http. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    // fall through to the textarea fallback
+  }
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  const active = document.activeElement as HTMLElement | null
+  area.select()
+  let ok = false
+  try {
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(area)
+  active?.focus()
+  return ok
 }

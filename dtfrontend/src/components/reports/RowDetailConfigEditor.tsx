@@ -2,18 +2,23 @@
 
 import React, { useId, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import type { RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
+import type { ColumnValueColorRule, RowColorRule, RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
 import {
+  addColumnValueColorRule,
   addLink,
+  addRowColorRule,
   isSafeLinkTemplate,
   missingPlaceholders,
   parseFieldList,
   removeLink,
   needsTextResync,
+  removeById,
   setDetailCardEnabled,
   setTracePanelEnabled,
   staleSelectedFields,
   toggleParamField,
+  traceSqlForHints,
+  updateById,
   updateLink,
 } from '@/utils/rowDetailConfig'
 
@@ -189,7 +194,7 @@ export function TracePanelConfigEditor({
   const update = (updates: Partial<TracePanelConfig>) =>
     onChange({ enabled: true, paramFields: [], ...value, ...updates })
   const paramFields = value?.paramFields ?? []
-  const sqlForHint = `${value?.operationSql ?? ''}\n${value?.durationSql ?? ''}`
+  const sqlForHint = traceSqlForHints(value)
 
   return (
     <div className="space-y-2 pt-3 border-t border-gray-300">
@@ -255,8 +260,40 @@ export function TracePanelConfigEditor({
             <p className="text-[10px] text-slate-500">
               Kolonlar: [değer, toplam], [etiket, değer, toplam] veya tek bir yüzde kolonu.
             </p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={`${id}-table-title`} className={labelClass}>Tablo başlığı</label>
+            <input
+              id={`${id}-table-title`}
+              type="text"
+              value={value?.tableTitle ?? ''}
+              onChange={(e) => update({ tableTitle: e.target.value })}
+              placeholder="Detay Tablosu"
+              className={inputClass}
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor={`${id}-table`} className={labelClass}>Tablo sorgusu</label>
+            <textarea
+              id={`${id}-table`}
+              value={value?.tableSql ?? ''}
+              onChange={(e) => update({ tableSql: e.target.value })}
+              placeholder="SELECT olcum, deger, tolerans FROM olcumler WHERE parca_no = {{parca_no}}"
+              className={textareaClass}
+            />
+            <p className="text-[10px] text-slate-500">
+              Sonuç, panelin altında tablo olarak gösterilir (sıralama ve sayfalama ile, en fazla 1000 satır).
+            </p>
             <PlaceholderHint sql={sqlForHint} paramFields={paramFields} />
           </div>
+          {(value?.tableSql ?? '').trim() !== '' && (
+            <TraceTableColorRules
+              rowRules={value?.tableRowColorRules}
+              cellRules={value?.tableColumnValueColorRules}
+              onRowRulesChange={(next) => update({ tableRowColorRules: next })}
+              onCellRulesChange={(next) => update({ tableColumnValueColorRules: next })}
+            />
+          )}
 
           <div className="space-y-1">
             <span className={labelClass}>Doküman Linkleri</span>
@@ -291,7 +328,7 @@ export function TracePanelConfigEditor({
                   />
                   {!isSafeLinkTemplate(link.url) && (
                     <p id={`${id}-link-${link.id}-error`} className="text-[10px] text-red-600">
-                      Hata: yalnızca http(s) veya göreli URL kullanılabilir.
+                      Hata: yalnızca http(s), file:// veya göreli URL kullanılabilir.
                     </p>
                   )}
                 </div>
@@ -316,11 +353,147 @@ export function TracePanelConfigEditor({
               Link Ekle
             </button>
             <p className="text-[10px] text-slate-500">
-              URL içinde {'{{kolon}}'} tıklanan satırın değeriyle değiştirilir. Yalnızca http(s) veya göreli URL kullanılabilir.
+              URL içinde {'{{kolon}}'} tıklanan satırın değeriyle değiştirilir. Yalnızca http(s), file:// veya göreli URL
+              kullanılabilir. Chrome ve Edge file:// linklerini genelde açmaz; panelde bu linkler için &quot;Yolu kopyala&quot; düğmesi
+              gösterilir. Örnek: file://dosyasunucusu/paylasim/{'{{rapor_no}}'}.pdf
             </p>
           </div>
         </div>
       )}
+    </div>
+  )
+}
+
+const newRuleId = (prefix: string) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+const ruleInputClass = 'px-2 py-1 text-[11px] border border-slate-200 rounded bg-white outline-none focus:border-blue-500'
+
+/** Row / cell colour rules for the trace table (same rules as the table visualization). */
+function TraceTableColorRules({
+  rowRules,
+  cellRules,
+  onRowRulesChange,
+  onCellRulesChange,
+}: {
+  rowRules?: RowColorRule[]
+  cellRules?: ColumnValueColorRule[]
+  onRowRulesChange: (next: RowColorRule[]) => void
+  onCellRulesChange: (next: ColumnValueColorRule[]) => void
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="space-y-1">
+        <span className={labelClass}>Tablo satır renklendirme</span>
+        {(rowRules ?? []).map((rule, i) => (
+          <div key={rule.id} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Satır kuralı ${i + 1}`}>
+            <input
+              type="text"
+              aria-label={`Satır kuralı ${i + 1} kolon`}
+              value={rule.columnName}
+              onChange={(e) => onRowRulesChange(updateById(rowRules, rule.id, { columnName: e.target.value }))}
+              placeholder="Kolon adı"
+              className={`${ruleInputClass} w-32`}
+            />
+            <select
+              aria-label={`Satır kuralı ${i + 1} operatör`}
+              value={rule.operator}
+              onChange={(e) => onRowRulesChange(updateById(rowRules, rule.id, { operator: e.target.value as RowColorRule['operator'] }))}
+              className={ruleInputClass}
+            >
+              {(['>', '<', '>=', '<=', '=', '!='] as const).map((op) => (
+                <option key={op} value={op}>{op}</option>
+              ))}
+            </select>
+            <input
+              type="text"
+              aria-label={`Satır kuralı ${i + 1} değer`}
+              value={String(rule.value ?? '')}
+              onChange={(e) => onRowRulesChange(updateById(rowRules, rule.id, { value: e.target.value }))}
+              placeholder="Değer"
+              className={`${ruleInputClass} w-20`}
+            />
+            <input
+              type="color"
+              aria-label={`Satır kuralı ${i + 1} renk`}
+              value={rule.color}
+              onChange={(e) => onRowRulesChange(updateById(rowRules, rule.id, { color: e.target.value }))}
+              className="w-7 h-7 rounded cursor-pointer border border-slate-200"
+            />
+            <button
+              type="button"
+              aria-label={`Satır kuralı ${i + 1} sil`}
+              onClick={() => onRowRulesChange(removeById(rowRules, rule.id))}
+              className="p-1.5 text-red-500 hover:bg-red-50 rounded"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => onRowRulesChange(addRowColorRule(rowRules, newRuleId('row')))}
+          className="flex items-center gap-1 text-xs px-2 py-1 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+        >
+          <Plus className="w-3 h-3" />
+          Satır kuralı ekle
+        </button>
+      </div>
+
+      <div className="space-y-1">
+        <span className={labelClass}>Tablo hücre renklendirme</span>
+        {(cellRules ?? []).map((rule, i) => (
+          <div key={rule.id} className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Hücre kuralı ${i + 1}`}>
+            <input
+              type="text"
+              aria-label={`Hücre kuralı ${i + 1} kolon`}
+              value={rule.columnName}
+              onChange={(e) => onCellRulesChange(updateById(cellRules, rule.id, { columnName: e.target.value }))}
+              placeholder="Kolon adı"
+              className={`${ruleInputClass} w-32`}
+            />
+            <input
+              type="text"
+              aria-label={`Hücre kuralı ${i + 1} değer`}
+              value={String(rule.value ?? '')}
+              onChange={(e) => onCellRulesChange(updateById(cellRules, rule.id, { value: e.target.value }))}
+              placeholder="Değer (boş: tüm kolon)"
+              className={`${ruleInputClass} w-36`}
+            />
+            <select
+              aria-label={`Hücre kuralı ${i + 1} eşleşme`}
+              value={rule.matchType ?? 'exact'}
+              onChange={(e) => onCellRulesChange(updateById(cellRules, rule.id, { matchType: e.target.value as 'exact' | 'contains' }))}
+              className={ruleInputClass}
+            >
+              <option value="exact">Tam eşleşme</option>
+              <option value="contains">İçerir</option>
+            </select>
+            <input
+              type="color"
+              aria-label={`Hücre kuralı ${i + 1} renk`}
+              value={rule.color}
+              onChange={(e) => onCellRulesChange(updateById(cellRules, rule.id, { color: e.target.value }))}
+              className="w-7 h-7 rounded cursor-pointer border border-slate-200"
+            />
+            <button
+              type="button"
+              aria-label={`Hücre kuralı ${i + 1} sil`}
+              onClick={() => onCellRulesChange(removeById(cellRules, rule.id))}
+              className="p-1.5 text-red-500 hover:bg-red-50 rounded"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        ))}
+        <button
+          type="button"
+          onClick={() => onCellRulesChange(addColumnValueColorRule(cellRules, newRuleId('cell')))}
+          className="flex items-center gap-1 text-xs px-2 py-1 border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
+        >
+          <Plus className="w-3 h-3" />
+          Hücre kuralı ekle
+        </button>
+      </div>
     </div>
   )
 }

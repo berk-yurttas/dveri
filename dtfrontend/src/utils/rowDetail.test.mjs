@@ -103,6 +103,9 @@ const HREF_CASES = [
   ['\u0001javascript:alert(1)', false],
   ['data:text/html,x', false],
   ['ftp://x/a', false],
+  ['file://fileserver/share/rapor.pdf', true],
+  ['FILE:///C:/Docs/{{a}}.pdf', true],
+  [' file://fileserver/a', true],
   ['mailto:a@b.c', false],
   ['//evil.com/a', false],
   ['  //evil.com/a', false],
@@ -117,4 +120,35 @@ test('isSafeHref agrees with the shared href case table', () => {
   for (const [url, expected] of HREF_CASES) {
     assert.equal(mod.isSafeHref(url), expected, JSON.stringify(url))
   }
+})
+
+test('isFileHref detects file:// links only', () => {
+  assert.equal(mod.isFileHref('file://fileserver/share/a.pdf'), true)
+  assert.equal(mod.isFileHref('  FILE:///C:/a.pdf'), true)
+  assert.equal(mod.isFileHref('https://x/a.pdf'), false)
+  assert.equal(mod.isFileHref('/docs/file://x'), false)
+})
+
+test('filePathForCopy turns file URLs into paths File Explorer accepts', () => {
+  // String.raw keeps the Windows backslashes literal.
+  assert.equal(mod.filePathForCopy('file://fileserver/share/CMM%20Raporu/a.pdf'), String.raw`\\fileserver\share\CMM Raporu\a.pdf`)
+  assert.equal(mod.filePathForCopy('file:///C:/Docs/%C3%B6l%C3%A7%C3%BCm.pdf'), String.raw`C:\Docs\ölçüm.pdf`)
+  assert.equal(mod.filePathForCopy('file://localhost/C:/a.pdf'), String.raw`C:\a.pdf`)
+  assert.equal(mod.filePathForCopy('file://srv/share/100%.pdf'), String.raw`\\srv\share\100%.pdf`) // bad escape kept as is
+})
+
+test('sortTableRows sorts numbers numerically, text in Turkish order, empty cells last', () => {
+  const data = [['b', 10], ['a', 9], [null, 2], ['ç', null], ['c', '100']]
+  assert.deepEqual(mod.sortTableRows(data, 1, 'asc').map((r) => r[1]), [2, 9, 10, '100', null])
+  assert.deepEqual(mod.sortTableRows(data, 1, 'desc').map((r) => r[1]), ['100', 10, 9, 2, null])
+  assert.deepEqual(mod.sortTableRows(data, 0, 'asc').map((r) => r[0]), ['a', 'b', 'c', 'ç', null])
+  assert.deepEqual(data[0], ['b', 10]) // input not mutated
+  assert.equal(mod.sortTableRows(data, -1, 'asc'), data)
+})
+
+test('pageTableRows slices a page and reports the page count', () => {
+  const data = Array.from({ length: 23 }, (_, i) => [i])
+  assert.deepEqual(mod.pageTableRows(data, 2, 10), { rows: data.slice(10, 20), totalPages: 3 })
+  assert.deepEqual(mod.pageTableRows(data, 9, 10).rows, data.slice(20)) // clamps to the last page
+  assert.deepEqual(mod.pageTableRows([], 1, 10), { rows: [], totalPages: 1 })
 })

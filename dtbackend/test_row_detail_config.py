@@ -36,6 +36,9 @@ TRACE_PANEL = {
     "paramFields": ["op_id"],
     "operationSql": "SELECT step, note FROM ops WHERE op_id = {{op_id}}",
     "durationSql": "SELECT prod_h, total_h FROM durations WHERE op_id = {{op_id}}",
+    "tableTitle": "Ölçümler",
+    "tableSql": "SELECT olcum, deger FROM measurements WHERE op_id = {{op_id}}",
+    "tableRowColorRules": [{"id": "r1", "columnName": "deger", "operator": ">", "value": "5", "color": "#EF4444"}],
     "links": [{"id": "l1", "title": "CMM Raporu", "linkText": "PDF aç", "url": "/docs/cmm/{{op_id}}.pdf"}],
 }
 
@@ -77,6 +80,7 @@ def test_extractor_collects_detail_and_trace_sql():
     assert DETAIL_CARD["sql"] in sqls, sqls
     assert TRACE_PANEL["operationSql"] in sqls, sqls
     assert TRACE_PANEL["durationSql"] in sqls, sqls
+    assert TRACE_PANEL["tableSql"] in sqls, sqls
 
     camel: list[str] = []
     extractor.collect_sql_from_nested({"chartOptions": {"detailCard": DETAIL_CARD}}, camel)

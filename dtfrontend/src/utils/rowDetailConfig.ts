@@ -1,6 +1,12 @@
 // Pure helpers for the row detail card / trace panel config editors.
 // Type-only imports (erased at runtime) so this file stays loadable by `node --test`.
-import type { RowDetailCardConfig, TracePanelConfig, TraceDocumentLink } from '@/types/reports'
+import type {
+  ColumnValueColorRule,
+  RowColorRule,
+  RowDetailCardConfig,
+  TraceDocumentLink,
+  TracePanelConfig,
+} from '@/types/reports'
 
 export function toggleParamField(current: string[] | undefined, field: string, checked: boolean): string[] {
   const list = current ?? []
@@ -50,7 +56,7 @@ export function removeLink(links: TraceDocumentLink[] | undefined, id: string): 
   return (links ?? []).filter(link => link.id !== id)
 }
 
-// Only http(s) and relative URLs are allowed. Mirrors the runtime isSafeHref in rowDetail.ts
+// Only http(s), file:// and relative URLs are allowed. Mirrors the runtime isSafeHref in rowDetail.ts
 // (same normalisation and rules; duplicated on purpose to stay import-free) except that an
 // empty template is accepted while editing. Keep both test files' HREF_CASES table identical.
 export function isSafeLinkTemplate(url: string): boolean {
@@ -59,7 +65,30 @@ export function isSafeLinkTemplate(url: string): boolean {
   if (/^[\\/]{2}/.test(trimmed)) return false
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
   if (!scheme) return true
-  return ['http', 'https'].includes(scheme[1].toLowerCase())
+  return ['http', 'https', 'file'].includes(scheme[1].toLowerCase())
+}
+
+// Trace table colour rules: same shapes and defaults as the table visualization editor.
+export function addRowColorRule(rules: RowColorRule[] | undefined, id: string): RowColorRule[] {
+  return [...(rules ?? []), { id, columnName: '', operator: '>', value: '', color: '#EF4444' }]
+}
+
+export function addColumnValueColorRule(rules: ColumnValueColorRule[] | undefined, id: string): ColumnValueColorRule[] {
+  return [...(rules ?? []), { id, columnName: '', value: '', color: '#10B981', matchType: 'exact' }]
+}
+
+export function updateById<T extends { id: string }>(items: T[] | undefined, id: string, updates: Partial<T>): T[] {
+  return (items ?? []).map(item => (item.id === id ? { ...item, ...updates } : item))
+}
+
+export function removeById<T extends { id: string }>(items: T[] | undefined, id: string): T[] {
+  return (items ?? []).filter(item => item.id !== id)
+}
+
+// Every trace-panel query, so the "missing placeholder" hint covers all of them.
+export function traceSqlForHints(config: TracePanelConfig | undefined): string {
+  if (!config) return ''
+  return [config.operationSql, config.durationSql, config.tableSql].filter(Boolean).join('\n')
 }
 
 export function sameFieldList(a: string[], b: string[]): boolean {
