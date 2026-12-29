@@ -106,6 +106,10 @@ const HREF_CASES = [
   ['file://fileserver/share/rapor.pdf', true],
   ['FILE:///C:/Docs/{{a}}.pdf', true],
   [' file://fileserver/a', true],
+  ['file://fileserver/share/{{rapor_no}}.pdf', true],
+  ['file://{{sunucu}}/share/a.pdf', false],
+  ['file:{{yol}}', false],
+  ['file:///{{surucu}}:/a.pdf', false],
   ['mailto:a@b.c', false],
   ['//evil.com/a', false],
   ['  //evil.com/a', false],
@@ -135,6 +139,9 @@ test('filePathForCopy turns file URLs into paths File Explorer accepts', () => {
   assert.equal(mod.filePathForCopy('file:///C:/Docs/%C3%B6l%C3%A7%C3%BCm.pdf'), String.raw`C:\Docs\ölçüm.pdf`)
   assert.equal(mod.filePathForCopy('file://localhost/C:/a.pdf'), String.raw`C:\a.pdf`)
   assert.equal(mod.filePathForCopy('file://srv/share/100%.pdf'), String.raw`\\srv\share\100%.pdf`) // bad escape kept as is
+  assert.equal(mod.filePathForCopy('file:C:/Docs/a.pdf'), String.raw`C:\Docs\a.pdf`) // no slashes after file:
+  assert.equal(mod.filePathForCopy('file://srv/share/a.pdf#page=2'), String.raw`\\srv\share\a.pdf`)
+  assert.equal(mod.filePathForCopy('file:///C:/a.pdf?v=1'), String.raw`C:\a.pdf`)
 })
 
 test('sortTableRows sorts numbers numerically, text in Turkish order, empty cells last', () => {
@@ -146,9 +153,19 @@ test('sortTableRows sorts numbers numerically, text in Turkish order, empty cell
   assert.equal(mod.sortTableRows(data, -1, 'asc'), data)
 })
 
-test('pageTableRows slices a page and reports the page count', () => {
+test('sortTableRows keeps numbers before text in mixed columns, so the order is consistent', () => {
+  // By value 1.10 < 1.5, but a numeric text collation puts "1.7a" before "1.10": comparing the
+  // two kinds against each other would be cyclic. Numbers form one group, text another.
+  const values = [['1.7a'], [1.1], ['1.5'], [null], ['abc']]
+  for (const input of [values, [...values].reverse()]) {
+    assert.deepEqual(mod.sortTableRows(input, 0, 'asc').map((r) => r[0]), [1.1, '1.5', '1.7a', 'abc', null])
+    assert.deepEqual(mod.sortTableRows(input, 0, 'desc').map((r) => r[0]), ['1.5', 1.1, 'abc', '1.7a', null])
+  }
+})
+
+test('pageTableRows slices a page and reports the clamped page and page count', () => {
   const data = Array.from({ length: 23 }, (_, i) => [i])
-  assert.deepEqual(mod.pageTableRows(data, 2, 10), { rows: data.slice(10, 20), totalPages: 3 })
-  assert.deepEqual(mod.pageTableRows(data, 9, 10).rows, data.slice(20)) // clamps to the last page
-  assert.deepEqual(mod.pageTableRows([], 1, 10), { rows: [], totalPages: 1 })
+  assert.deepEqual(mod.pageTableRows(data, 2, 10), { rows: data.slice(10, 20), page: 2, totalPages: 3 })
+  assert.deepEqual(mod.pageTableRows(data, 9, 10), { rows: data.slice(20), page: 3, totalPages: 3 }) // clamped
+  assert.deepEqual(mod.pageTableRows([], 1, 10), { rows: [], page: 1, totalPages: 1 })
 })

@@ -65,7 +65,10 @@ export function isSafeLinkTemplate(url: string): boolean {
   if (/^[\\/]{2}/.test(trimmed)) return false
   const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
   if (!scheme) return true
-  return ['http', 'https', 'file'].includes(scheme[1].toLowerCase())
+  const name = scheme[1].toLowerCase()
+  // A file: server (or drive) must not come from a {{placeholder}}: row data would pick the SMB server.
+  if (name === 'file') return !/\{\{/.test(trimmed.replace(/^file:/i, '').replace(/^[\\/]+/, '').split(/[\\/]/)[0])
+  return ['http', 'https'].includes(name)
 }
 
 // Trace table colour rules: same shapes and defaults as the table visualization editor.

@@ -328,7 +328,7 @@ export function TracePanelConfigEditor({
                   />
                   {!isSafeLinkTemplate(link.url) && (
                     <p id={`${id}-link-${link.id}-error`} className="text-[10px] text-red-600">
-                      Hata: yalnızca http(s), file:// veya göreli URL kullanılabilir.
+                      Hata: yalnızca http(s), file:// veya göreli URL kullanılabilir; file:// linkinde sunucu adı {'{{kolon}}'} ile verilemez.
                     </p>
                   )}
                 </div>

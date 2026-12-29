@@ -39,6 +39,7 @@ TRACE_PANEL = {
     "tableTitle": "Ölçümler",
     "tableSql": "SELECT olcum, deger FROM measurements WHERE op_id = {{op_id}}",
     "tableRowColorRules": [{"id": "r1", "columnName": "deger", "operator": ">", "value": "5", "color": "#EF4444"}],
+    "tableColumnValueColorRules": [{"id": "c1", "columnName": "durum", "value": "RED", "color": "#10B981", "matchType": "exact"}],
     "links": [{"id": "l1", "title": "CMM Raporu", "linkText": "PDF aç", "url": "/docs/cmm/{{op_id}}.pdf"}],
 }
 

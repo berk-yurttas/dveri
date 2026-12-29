@@ -80,6 +80,9 @@ const DEFAULT_DETAIL_TITLE = 'Seçili Satır Detay Kartı'
 const DEFAULT_TRACE_TITLE = 'Operasyon, CMM ve Test İzleri'
 const DEFAULT_TABLE_TITLE = 'Detay Tablosu'
 
+/** Max rows the report page's runQuery fetches for the detail card and trace panel queries. */
+export const ROW_DETAIL_QUERY_LIMIT = 1000
+
 const hasSql = (sql?: string) => !!sql && sql.trim() !== ''
 
 /**
@@ -158,6 +161,8 @@ export function useRowDetailPanels(runQuery: RunQuery) {
       }
       const requestId = traceTracker.begin()
       const links: TraceLink[] = (config.links || [])
+        // Check the template too: once filled, a file: server taken from row data is invisible.
+        .filter((link) => isSafeHref(link.url))
         .map((link) => {
           const href = fillUrlTemplate(link.url, columns, row)
           return {
@@ -279,10 +284,12 @@ const PANEL_STYLES = `
 .rdp-copy:hover{background:#f1f5f9}
 .rdp-copy:focus-visible{outline:2px solid #0b63c7;outline-offset:1px}
 .rdp-span{grid-column:1/-1}
-.rdp-table{height:min(520px,70vh);border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
-.rdp-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.rdp-table{max-height:70vh;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden}
+/* Never display:none: screen readers can miss updates to a live region that was hidden. */
+.rdp-copy-status{margin-top:8px;min-height:1em}
+.rdp-path{font-family:ui-monospace,monospace;user-select:all;overflow-wrap:anywhere;color:#0f172a}
 @media screen and (max-width:1100px){.rdp-cards{grid-template-columns:1fr}}
-@media print{.rdp-close,.rdp-copy{display:none}.rdp-table{height:auto;overflow:visible}}
+@media print{.rdp-close,.rdp-copy,.rdp-copy-status{display:none}.rdp-table{height:auto!important;max-height:none;overflow:visible}}
 `
 
 function SectionState({ status }: { status: Status }) {
@@ -306,29 +313,29 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
   const traceCloseRef = useRef<HTMLButtonElement>(null)
   const detailKey = detail?.rowKey ?? null
   const traceKey = trace?.rowKey ?? null
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [copyMessage, setCopyMessage] = useState('')
+  // Result of the last "Yolu kopyala": success clears itself; a failure stays visible with the
+  // path as selectable text, so it can still be copied by hand.
+  const [copyStatus, setCopyStatus] = useState<{ ok: boolean; path: string } | null>(null)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const traceKeyRef = useRef(traceKey)
+  traceKeyRef.current = traceKey
 
-  // A new trace row (or closing it) drops the previous row's "Kopyalandı" state.
+  // A new trace row (or closing it) drops the previous row's copy status.
   useEffect(() => {
     if (copyTimer.current) clearTimeout(copyTimer.current)
-    setCopiedId(null)
-    setCopyMessage('')
+    setCopyStatus(null)
   }, [traceKey])
   useEffect(() => () => {
     if (copyTimer.current) clearTimeout(copyTimer.current)
   }, [])
 
-  const copyPath = (linkId: string, path: string) => {
+  const copyPath = (path: string) => {
+    const startedFor = traceKeyRef.current
     void copyText(path).then((ok) => {
+      if (traceKeyRef.current !== startedFor) return // the selected row changed meanwhile
       if (copyTimer.current) clearTimeout(copyTimer.current)
-      setCopiedId(ok ? linkId : null)
-      setCopyMessage(ok ? 'Dosya yolu kopyalandı' : `Kopyalanamadı. Yol: ${path}`)
-      copyTimer.current = setTimeout(() => {
-        setCopiedId(null)
-        setCopyMessage('')
-      }, 2500)
+      setCopyStatus({ ok, path })
+      if (ok) copyTimer.current = setTimeout(() => setCopyStatus(null), 2500)
     })
   }
 
@@ -436,15 +443,23 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
                         type="button"
                         className="rdp-copy"
                         title={`${link.copyPath} — tarayıcı açmazsa Dosya Gezgini'ne yapıştırın`}
-                        onClick={() => copyPath(link.id, link.copyPath as string)}
+                        onClick={() => copyPath(link.copyPath as string)}
                       >
-                        {copiedId === link.id ? 'Kopyalandı' : 'Yolu kopyala'}
+                        Yolu kopyala
                       </button>
                     )}
                   </div>
                 ))}
               </div>
-              <span className="rdp-sr" role="status">{copyMessage}</span>
+              {/* The one live region for copy results; visible, so sighted users see failures too. */}
+              <p className="rdp-state rdp-copy-status" role="status" data-error={copyStatus && !copyStatus.ok ? 'true' : undefined}>
+                {copyStatus?.ok && 'Dosya yolu kopyalandı. Dosya Gezgini\'nin adres çubuğuna yapıştırabilirsiniz.'}
+                {copyStatus && !copyStatus.ok && (
+                  <>
+                    Yol kopyalanamadı. Elle seçip kopyalayın: <code className="rdp-path">{copyStatus.path}</code>
+                  </>
+                )}
+              </p>
             </>
           )}
         </section>
@@ -457,12 +472,13 @@ export function RowDetailPanels({ detail, trace, onCloseDetail, onCloseTrace }: 
           <p className="rdp-muted">{trace.queryName}</p>
           {trace.table.status === 'ready' && trace.table.data.length > 0 ? (
             <TraceTableCard
-              key={trace.rowKey}
+              key={trace.rowKey} // safeguard: a fresh sort/page per row (a row switch also remounts via 'loading')
               title={trace.table.title}
               columns={trace.table.columns}
               data={trace.table.data}
               rowColorRules={trace.table.rowColorRules}
               columnValueColorRules={trace.table.columnValueColorRules}
+              truncatedAt={trace.table.data.length >= ROW_DETAIL_QUERY_LIMIT ? ROW_DETAIL_QUERY_LIMIT : undefined}
             />
           ) : (
             <SectionState status={trace.table.status} />
