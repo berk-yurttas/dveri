@@ -56,21 +56,6 @@ export function removeLink(links: TraceDocumentLink[] | undefined, id: string): 
   return (links ?? []).filter(link => link.id !== id)
 }
 
-// Only http(s), file:// and relative URLs are allowed. Mirrors the runtime isSafeHref in rowDetail.ts
-// (same normalisation and rules; duplicated on purpose to stay import-free) except that an
-// empty template is accepted while editing. Keep both test files' HREF_CASES table identical.
-export function isSafeLinkTemplate(url: string): boolean {
-  const trimmed = (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
-  if (trimmed === '') return true
-  if (/^[\\/]{2}/.test(trimmed)) return false
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
-  if (!scheme) return true
-  const name = scheme[1].toLowerCase()
-  // A file: server (or drive) must not come from a {{placeholder}}: row data would pick the SMB server.
-  if (name === 'file') return !/\{\{/.test(trimmed.replace(/^file:/i, '').replace(/^[\\/]+/, '').split(/[\\/]/)[0])
-  return ['http', 'https'].includes(name)
-}
-
 // Trace table colour rules: same shapes and defaults as the table visualization editor.
 export function addRowColorRule(rules: RowColorRule[] | undefined, id: string): RowColorRule[] {
   return [...(rules ?? []), { id, columnName: '', operator: '>', value: '', color: '#EF4444' }]

@@ -37,25 +37,41 @@ export function fillUrlTemplate(url: string, columns: string[], row: any[]): str
 // resolving the scheme, so normalize the same way before inspecting it.
 const normalizeHref = (url: string) => (url || '').replace(/[\t\n\r]/g, '').replace(/^[\u0000- ]+/, '').trim()
 
-// file: links whose server (or drive) comes from a {{placeholder}}: row data would pick the
-// SMB server, and Windows sends the user's credentials to whatever server it contacts.
-const fileHostFromPlaceholder = (trimmed: string) =>
-  /\{\{/.test(trimmed.replace(/^file:/i, '').replace(/^[\\/]+/, '').split(/[\\/]/)[0])
+export interface TraceLinkTemplate {
+  id: string
+  title: string
+  linkText?: string
+  url: string
+}
+
+export interface TraceLinkView {
+  id: string
+  title: string
+  linkText: string
+  href: string
+  /** Set for file:// links: browsers usually block opening them, so the path can be copied. */
+  copyPath: string | null
+}
 
 /**
- * Allow only http(s), file:// and relative links; blocks javascript:, data:, etc. Also run it
- * on the link template, so a file: server can never come from a {{placeholder}}.
+ * "Doküman Linkleri" for the clicked row. Links are used exactly as configured: no scheme,
+ * host or placeholder checks (user decision, 2026-12-30). A link whose URL is empty, also after
+ * filling placeholders (e.g. '{{no}}' with an empty cell), is skipped: an empty href would just
+ * open the report page itself.
  */
-export function isSafeHref(url: string): boolean {
-  const trimmed = normalizeHref(url)
-  if (!trimmed) return false
-  // Protocol-relative and backslash host forms (//host, \\host, /\host, \/host) leave the origin.
-  if (/^[\\/]{2}/.test(trimmed)) return false
-  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(trimmed)
-  if (!scheme) return true
-  const name = scheme[1].toLowerCase()
-  if (name === 'file') return !fileHostFromPlaceholder(trimmed)
-  return ['http', 'https'].includes(name)
+export function buildTraceLinks(links: TraceLinkTemplate[], columns: string[], row: any[]): TraceLinkView[] {
+  return (links || [])
+    .map((link) => {
+      const href = fillUrlTemplate(link.url, columns, row)
+      return {
+        id: link.id,
+        title: link.title,
+        linkText: link.linkText?.trim() || 'Aç',
+        href,
+        copyPath: isFileHref(href) ? filePathForCopy(href) : null,
+      }
+    })
+    .filter((link) => link.href.trim() !== '')
 }
 
 /**

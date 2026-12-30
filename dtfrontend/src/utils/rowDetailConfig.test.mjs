@@ -58,17 +58,6 @@ test('link helpers add, update and remove immutably', () => {
   assert.deepEqual(mod.removeLink(l2, 'nope'), l2)
 })
 
-test('isSafeLinkTemplate allows only http(s) and relative URLs', () => {
-  assert.equal(mod.isSafeLinkTemplate('https://x/{{a}}'), true)
-  assert.equal(mod.isSafeLinkTemplate('/docs/{{a}}'), true)
-  assert.equal(mod.isSafeLinkTemplate('docs/a.pdf'), true)
-  assert.equal(mod.isSafeLinkTemplate('javascript:alert(1)'), false)
-  assert.equal(mod.isSafeLinkTemplate(' JavaScript:alert(1)'), false)
-  assert.equal(mod.isSafeLinkTemplate('data:text/html,x'), false)
-  assert.equal(mod.isSafeLinkTemplate('//evil.com/x'), false)
-  assert.equal(mod.isSafeLinkTemplate(''), true)
-})
-
 test('sameFieldList compares order-sensitively', () => {
   assert.equal(mod.sameFieldList(['a', 'b'], ['a', 'b']), true)
   assert.equal(mod.sameFieldList(['a'], ['a', 'b']), false)
@@ -88,45 +77,6 @@ test('needsTextResync converges for duplicate / padded / comma-containing select
   }
   assert.equal(mod.needsTextResync('', ['a']), true)
   assert.equal(mod.needsTextResync('a, ', ['a']), false)
-})
-
-// SHARED CASE TABLE: keep identical in rowDetail.test.mjs and rowDetailConfig.test.mjs so the
-// runtime (isSafeHref) and the editor (isSafeLinkTemplate) cannot drift.
-const HREF_CASES = [
-  ['https://x/{{a}}', true],
-  ['HTTP://x.y/a.pdf', true],
-  ['/docs/a.pdf', true],
-  ['docs/a.pdf', true],
-  ['?q=1', true],
-  ['#top', true],
-  ['javascript:alert(1)', false],
-  [' JavaScript:alert(1)', false],
-  ['java\tscript:alert(1)', false],
-  ['java\nscript:alert(1)', false],
-  ['\u0001javascript:alert(1)', false],
-  ['data:text/html,x', false],
-  ['ftp://x/a', false],
-  ['file://fileserver/share/rapor.pdf', true],
-  ['FILE:///C:/Docs/{{a}}.pdf', true],
-  [' file://fileserver/a', true],
-  ['file://fileserver/share/{{rapor_no}}.pdf', true],
-  ['file://{{sunucu}}/share/a.pdf', false],
-  ['file:{{yol}}', false],
-  ['file:///{{surucu}}:/a.pdf', false],
-  ['mailto:a@b.c', false],
-  ['//evil.com/a', false],
-  ['  //evil.com/a', false],
-  ['\t//evil.com/a', false],
-  ['/\t/evil.com/a', false],
-  ['\\\\evil.com/a', false],
-  ['/\\evil.com/a', false],
-  ['\\/evil.com/a', false],
-]
-
-test('isSafeLinkTemplate agrees with the shared href case table', () => {
-  for (const [url, expected] of HREF_CASES) {
-    assert.equal(mod.isSafeLinkTemplate(url), expected, JSON.stringify(url))
-  }
 })
 
 test('colour rule helpers add, update and remove by id', () => {

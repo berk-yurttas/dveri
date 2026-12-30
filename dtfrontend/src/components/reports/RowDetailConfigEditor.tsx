@@ -7,7 +7,6 @@ import {
   addColumnValueColorRule,
   addLink,
   addRowColorRule,
-  isSafeLinkTemplate,
   missingPlaceholders,
   parseFieldList,
   removeLink,
@@ -315,23 +314,14 @@ export function TracePanelConfigEditor({
                   placeholder="Link metni (PDF çıktısını aç)"
                   className={inputClass}
                 />
-                <div className="space-y-0.5">
-                  <input
-                    type="text"
-                    aria-label={`Doküman Linki ${i + 1} URL şablonu`}
-                    aria-invalid={!isSafeLinkTemplate(link.url)}
-                    aria-describedby={isSafeLinkTemplate(link.url) ? undefined : `${id}-link-${link.id}-error`}
-                    value={link.url}
-                    onChange={(e) => update({ links: updateLink(value?.links, link.id, { url: e.target.value }) })}
-                    placeholder="https://docs.example.com/{{rapor_no}}.pdf"
-                    className={`${inputClass} font-mono`}
-                  />
-                  {!isSafeLinkTemplate(link.url) && (
-                    <p id={`${id}-link-${link.id}-error`} className="text-[10px] text-red-600">
-                      Hata: yalnızca http(s), file:// veya göreli URL kullanılabilir; file:// linkinde sunucu adı {'{{kolon}}'} ile verilemez.
-                    </p>
-                  )}
-                </div>
+                <input
+                  type="text"
+                  aria-label={`Doküman Linki ${i + 1} URL şablonu`}
+                  value={link.url}
+                  onChange={(e) => update({ links: updateLink(value?.links, link.id, { url: e.target.value }) })}
+                  placeholder="https://docs.example.com/{{rapor_no}}.pdf"
+                  className={`${inputClass} font-mono`}
+                />
                 <button
                   type="button"
                   aria-label={`Doküman Linki ${i + 1} sil`}
@@ -353,9 +343,9 @@ export function TracePanelConfigEditor({
               Link Ekle
             </button>
             <p className="text-[10px] text-slate-500">
-              URL içinde {'{{kolon}}'} tıklanan satırın değeriyle değiştirilir. Yalnızca http(s), file:// veya göreli URL
-              kullanılabilir. Chrome ve Edge file:// linklerini genelde açmaz; panelde bu linkler için &quot;Yolu kopyala&quot; düğmesi
-              gösterilir. Örnek: file://dosyasunucusu/paylasim/{'{{rapor_no}}'}.pdf
+              URL içinde {'{{kolon}}'} tıklanan satırın değeriyle değiştirilir. Link olduğu gibi kullanılır. Chrome ve Edge
+              file:// linklerini genelde açmaz; panelde bu linkler için &quot;Yolu kopyala&quot; düğmesi gösterilir. Örnek:
+              file://dosyasunucusu/paylasim/{'{{rapor_no}}'}.pdf
             </p>
           </div>
         </div>
