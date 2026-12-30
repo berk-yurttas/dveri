@@ -37,13 +37,30 @@ test('fillUrlTemplate URL-encodes column values and keeps unknown placeholders',
   )
 })
 
-test('isSafeHref allows http(s), relative and blocks javascript/data', () => {
-  assert.equal(mod.isSafeHref('https://x.y/a.pdf'), true)
-  assert.equal(mod.isSafeHref('/docs/a.pdf'), true)
-  assert.equal(mod.isSafeHref('docs/a.pdf'), true)
-  assert.equal(mod.isSafeHref(' JavaScript:alert(1)'), false)
-  assert.equal(mod.isSafeHref('data:text/html,x'), false)
-  assert.equal(mod.isSafeHref(''), false)
+test('buildTraceLinks keeps every configured link as written (no URL checks), filling placeholders', () => {
+  const links = [
+    { id: 'a', title: 'HTTP', linkText: '', url: 'https://x/{{no}}.pdf' },
+    { id: 'b', title: 'Script', linkText: 'Çalıştır', url: 'javascript:alert(1)' },
+    { id: 'c', title: 'Data', url: 'data:text/html,x' },
+    { id: 'd', title: 'Host', url: '//intranet/a' },
+    { id: 'e', title: 'UNC', url: '\\\\dosyasunucu\\cmm\\a.pdf' },
+    { id: 'f', title: 'Dosya', url: 'file://{{srv}}/cmm/{{no}}.pdf' },
+    { id: 'g', title: 'Özel', url: 'smb://srv/a' },
+  ]
+  const out = mod.buildTraceLinks(links, ['no', 'srv'], ['P 1', 'fs01'])
+  assert.deepEqual(out.map((l) => l.id), ['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+  assert.equal(out[0].href, 'https://x/P%201.pdf')
+  assert.equal(out[0].linkText, 'Aç') // empty link text falls back to 'Aç'
+  assert.equal(out[1].href, 'javascript:alert(1)')
+  assert.equal(out[1].linkText, 'Çalıştır')
+  assert.equal(out[5].href, 'file://fs01/cmm/P%201.pdf')
+  assert.equal(out[5].copyPath, String.raw`\\fs01\cmm\P 1.pdf`)
+  assert.equal(out[0].copyPath, null) // copy button only for file: links
+})
+
+test('buildTraceLinks skips only links with no URL at all', () => {
+  const out = mod.buildTraceLinks([{ id: 'x', title: 'Boş', url: '  ' }, { id: 'y', title: 'Var', url: 'a.pdf' }], [], [])
+  assert.deepEqual(out.map((l) => l.id), ['y'])
 })
 
 test('rowToDetailItems maps first result row to label/value pairs and formats null as dash', () => {
@@ -78,52 +95,6 @@ test('computeDurationBars: leading text column becomes the label, single number 
     { label: 'oran', value: 37.6, total: 100, percent: 38 },
   ])
   assert.deepEqual(mod.computeDurationBars(['x'], [['abc']]), [])
-})
-
-test('isSafeHref blocks schemes obfuscated with tabs/newlines/control chars (browsers strip them)', () => {
-  assert.equal(mod.isSafeHref('java\tscript:alert(1)'), false)
-  assert.equal(mod.isSafeHref('java\nscript:alert(1)'), false)
-  assert.equal(mod.isSafeHref('\u0001javascript:alert(1)'), false)
-  assert.equal(mod.isSafeHref('/docs/a b.pdf'), true)
-})
-
-// SHARED CASE TABLE: keep identical in rowDetail.test.mjs and rowDetailConfig.test.mjs so the
-// runtime (isSafeHref) and the editor (isSafeLinkTemplate) cannot drift.
-const HREF_CASES = [
-  ['https://x/{{a}}', true],
-  ['HTTP://x.y/a.pdf', true],
-  ['/docs/a.pdf', true],
-  ['docs/a.pdf', true],
-  ['?q=1', true],
-  ['#top', true],
-  ['javascript:alert(1)', false],
-  [' JavaScript:alert(1)', false],
-  ['java\tscript:alert(1)', false],
-  ['java\nscript:alert(1)', false],
-  ['\u0001javascript:alert(1)', false],
-  ['data:text/html,x', false],
-  ['ftp://x/a', false],
-  ['file://fileserver/share/rapor.pdf', true],
-  ['FILE:///C:/Docs/{{a}}.pdf', true],
-  [' file://fileserver/a', true],
-  ['file://fileserver/share/{{rapor_no}}.pdf', true],
-  ['file://{{sunucu}}/share/a.pdf', false],
-  ['file:{{yol}}', false],
-  ['file:///{{surucu}}:/a.pdf', false],
-  ['mailto:a@b.c', false],
-  ['//evil.com/a', false],
-  ['  //evil.com/a', false],
-  ['\t//evil.com/a', false],
-  ['/\t/evil.com/a', false],
-  ['\\\\evil.com/a', false],
-  ['/\\evil.com/a', false],
-  ['\\/evil.com/a', false],
-]
-
-test('isSafeHref agrees with the shared href case table', () => {
-  for (const [url, expected] of HREF_CASES) {
-    assert.equal(mod.isSafeHref(url), expected, JSON.stringify(url))
-  }
 })
 
 test('isFileHref detects file:// links only', () => {

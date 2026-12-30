@@ -4,16 +4,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { ColumnValueColorRule, RowColorRule, RowDetailCardConfig, TracePanelConfig } from '@/types/reports'
 import {
   buildOperationSteps,
+  buildTraceLinks,
   computeDurationBars,
-  filePathForCopy,
   fillRowPlaceholders,
-  fillUrlTemplate,
-  isFileHref,
-  isSafeHref,
   rowToDetailItems,
   type DetailItem,
   type DurationBar,
   type OperationStep,
+  type TraceLinkView,
 } from '@/utils/rowDetail'
 import { createRequestTracker, isSameOrDescendantRowKey } from '@/utils/rowDetailState'
 import { TraceTableCard } from './TraceTableCard'
@@ -36,14 +34,7 @@ interface TraceSection<T> {
   items: T[]
 }
 
-export interface TraceLink {
-  id: string
-  title: string
-  linkText: string
-  href: string
-  /** Set for file:// links: browsers usually block opening them, so the path can be copied. */
-  copyPath: string | null
-}
+export type TraceLink = TraceLinkView
 
 export interface TraceTableState {
   title: string
@@ -160,20 +151,7 @@ export function useRowDetailPanels(runQuery: RunQuery) {
         return
       }
       const requestId = traceTracker.begin()
-      const links: TraceLink[] = (config.links || [])
-        // Check the template too: once filled, a file: server taken from row data is invisible.
-        .filter((link) => isSafeHref(link.url))
-        .map((link) => {
-          const href = fillUrlTemplate(link.url, columns, row)
-          return {
-            id: link.id,
-            title: link.title,
-            linkText: link.linkText?.trim() || 'Aç',
-            href,
-            copyPath: isFileHref(href) ? filePathForCopy(href) : null,
-          }
-        })
-        .filter((link) => isSafeHref(link.href))
+      const links: TraceLink[] = buildTraceLinks(config.links || [], columns, row)
 
       const hasOperations = hasSql(config.operationSql)
       const hasDurations = hasSql(config.durationSql)
