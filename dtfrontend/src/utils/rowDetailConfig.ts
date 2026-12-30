@@ -56,6 +56,7 @@ export function removeLink(links: TraceDocumentLink[] | undefined, id: string): 
   return (links ?? []).filter(link => link.id !== id)
 }
 
+// Trace table colour rules: same shapes and defaults as the table visualization editor.
 export function addRowColorRule(rules: RowColorRule[] | undefined, id: string): RowColorRule[] {
   return [...(rules ?? []), { id, columnName: '', operator: '>', value: '', color: '#EF4444' }]
 }

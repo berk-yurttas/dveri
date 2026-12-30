@@ -314,16 +314,14 @@ export function TracePanelConfigEditor({
                   placeholder="Link metni (PDF çıktısını aç)"
                   className={inputClass}
                 />
-                <div className="space-y-0.5">
-                  <input
-                    type="text"
-                    aria-label={`Doküman Linki ${i + 1} URL şablonu`}
-                    value={link.url}
-                    onChange={(e) => update({ links: updateLink(value?.links, link.id, { url: e.target.value }) })}
-                    placeholder="https://docs.example.com/{{rapor_no}}.pdf"
-                    className={`${inputClass} font-mono`}
-                  />
-                </div>
+                <input
+                  type="text"
+                  aria-label={`Doküman Linki ${i + 1} URL şablonu`}
+                  value={link.url}
+                  onChange={(e) => update({ links: updateLink(value?.links, link.id, { url: e.target.value }) })}
+                  placeholder="https://docs.example.com/{{rapor_no}}.pdf"
+                  className={`${inputClass} font-mono`}
+                />
                 <button
                   type="button"
                   aria-label={`Doküman Linki ${i + 1} sil`}

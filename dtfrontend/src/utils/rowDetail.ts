@@ -55,11 +55,12 @@ export interface TraceLinkView {
 
 /**
  * "Doküman Linkleri" for the clicked row. Links are used exactly as configured: no scheme,
- * host or placeholder checks (user decision, 2026-12-30). Only a link with no URL is skipped.
+ * host or placeholder checks (user decision, 2026-12-30). A link whose URL is empty, also after
+ * filling placeholders (e.g. '{{no}}' with an empty cell), is skipped: an empty href would just
+ * open the report page itself.
  */
 export function buildTraceLinks(links: TraceLinkTemplate[], columns: string[], row: any[]): TraceLinkView[] {
   return (links || [])
-    .filter((link) => (link.url || '').trim() !== '')
     .map((link) => {
       const href = fillUrlTemplate(link.url, columns, row)
       return {
@@ -70,6 +71,7 @@ export function buildTraceLinks(links: TraceLinkTemplate[], columns: string[], r
         copyPath: isFileHref(href) ? filePathForCopy(href) : null,
       }
     })
+    .filter((link) => link.href.trim() !== '')
 }
 
 /**

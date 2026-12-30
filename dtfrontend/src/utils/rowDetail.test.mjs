@@ -56,11 +56,21 @@ test('buildTraceLinks keeps every configured link as written (no URL checks), fi
   assert.equal(out[5].href, 'file://fs01/cmm/P%201.pdf')
   assert.equal(out[5].copyPath, String.raw`\\fs01\cmm\P 1.pdf`)
   assert.equal(out[0].copyPath, null) // copy button only for file: links
+  assert.equal(out[2].linkText, 'Aç') // missing link text falls back too
+  assert.equal(out[3].href, '//intranet/a')
+  assert.equal(out[4].href, String.raw`\\dosyasunucu\cmm\a.pdf`)
+  assert.equal(out[6].href, 'smb://srv/a')
 })
 
-test('buildTraceLinks skips only links with no URL at all', () => {
-  const out = mod.buildTraceLinks([{ id: 'x', title: 'Boş', url: '  ' }, { id: 'y', title: 'Var', url: 'a.pdf' }], [], [])
-  assert.deepEqual(out.map((l) => l.id), ['y'])
+test('buildTraceLinks skips only links whose URL is empty (also after filling placeholders)', () => {
+  const links = [
+    { id: 'x', title: 'Boş', url: '  ' },
+    { id: 'z', title: 'Boş hücre', url: '{{no}}' },
+    { id: 'y', title: 'Var', url: 'a.pdf' },
+  ]
+  // An empty href would just open the report page itself.
+  assert.deepEqual(mod.buildTraceLinks(links, ['no'], [null]).map((l) => l.id), ['y'])
+  assert.deepEqual(mod.buildTraceLinks(links, ['no'], ['b.pdf']).map((l) => l.id), ['z', 'y'])
 })
 
 test('rowToDetailItems maps first result row to label/value pairs and formats null as dash', () => {
